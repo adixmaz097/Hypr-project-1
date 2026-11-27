@@ -8,6 +8,7 @@ class Editor;
 class QFileSystemModel;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class OutputPane;
 class QPushButton;
 class QStackedWidget;
@@ -39,6 +40,17 @@ private:
     void runWorkspace();
     void runActiveFile();
     void clearRunOutput(bool isProject);
+    QAction *addEditorAction(QMenu *menu, const QString &text, const QKeySequence &shortcut, void (MainWindow::*handler)());
+    void showSettings();
+    void setEditorAppearance(int fontSize, bool lineNumbers);
+    void findText();
+    void findNext();
+    void findPrevious();
+    void findFromCursor(bool backwards);
+    void replaceText();
+    void selectLine();
+    void clearSelection();
+    void goToLine();
     void handleWorkspaceCommand(const QString &command);
 
     QTabWidget *tabs_;
@@ -64,6 +76,11 @@ private:
     QAction *runFileAction_;
     QAction *stopAction_;
     QAction *closeAction_;
+    QAction *lineNumbersAction_ = nullptr;
+    QList<QAction *> editorActions_;
+    int editorFontSize_ = 13;
+    bool showLineNumbers_ = true;
+    QString searchText_;
     BuildRunner runner_;
     QString projectPath_;
     QString runDirectory_;

@@ -109,7 +109,19 @@ void Editor::setPath(const QString &path) {
 }
 
 int Editor::gutterWidth() const {
+    if (!showLineNumbers_) return 0;
     return 20 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * qMax(2, int(QString::number(blockCount()).size()));
+}
+
+void Editor::setAppearance(int fontSize, bool showLineNumbers) {
+    auto codeFont = font();
+    codeFont.setPixelSize(fontSize);
+    setFont(codeFont);
+    setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+    showLineNumbers_ = showLineNumbers;
+    gutter_->setVisible(showLineNumbers);
+    updateGutterWidth();
+    viewport()->update();
 }
 
 void Editor::updateGutterWidth() {

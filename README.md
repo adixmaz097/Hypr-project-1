@@ -14,7 +14,8 @@ Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Bond can build 
 ## Workspace layout
 
 - The left activity rail toggles the Project explorer and exposes shortcuts for files, projects, Output, and Help.
-- Use **Code** for the editor and **Output** for the build console. Running code opens Output automatically. Click **Config** for file and run actions.
+- **File**, **Edit**, **Selection**, **View**, **Go**, and **Run** expose the workspace commands, including Find, Replace All, and Go to Line. Running code opens Output automatically.
+- Hover over a toolbar or rail icon for its name and shortcut. The bottom-left **Settings** gear lets you save your editor font size and line number preference.
 - The right **Workspace** panel shows a project checklist and recent build activity. Its command box runs local shortcuts, not AI chat. Type `help` for commands such as `run`, `run file`, `output`, and `clear`. The toolbar panel icon (or **Ctrl+Shift+B**) toggles it.
 
 ## Build and launch

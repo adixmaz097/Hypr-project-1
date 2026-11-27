@@ -9,6 +9,10 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+QIcon Chrome::brandIcon() {
+    return QIcon(QStringLiteral(":/bond/logo.png"));
+}
+
 QIcon Chrome::icon(Glyph glyph, const QColor &color) {
     QPixmap image(48, 48);
     image.fill(Qt::transparent);
@@ -24,20 +28,6 @@ QIcon Chrome::icon(Glyph glyph, const QColor &color) {
     };
     auto box = [&](qreal x, qreal y, qreal w, qreal h, qreal r = 2) { p.drawRoundedRect(QRectF(x, y, w, h), r, r); };
     switch (glyph) {
-    case Glyph::Bond: {
-        QRadialGradient ring(QPointF(8, 6), 17, QPointF(6, 4));
-        ring.setColorAt(0, QColor("#fbfaf5"));
-        ring.setColorAt(.33, QColor("#bbbbba"));
-        ring.setColorAt(.62, QColor("#4b4a4c"));
-        ring.setColorAt(.87, QColor("#19191b"));
-        ring.setColorAt(1, QColor("#838083"));
-        p.setPen(Qt::NoPen);
-        p.setBrush(ring);
-        p.drawEllipse(QRectF(2, 2, 20, 20));
-        p.setPen(QPen(QColor(243, 239, 246, 150), .7));
-        p.drawArc(QRectF(2.8, 2.8, 18.4, 18.4), 42 * 16, 130 * 16);
-        break;
-    }
     case Glyph::Files:
         box(7, 6, 13, 14); path({{4,17},{4,4},{16,4}}); path({{10,10},{16,10}}); break;
     case Glyph::Folder:
@@ -109,7 +99,8 @@ WorkspacePanel::WorkspacePanel(QWidget *parent) : QWidget(parent) {
     headLayout->setSpacing(8);
     head->setFixedHeight(44);
     auto *orb = new QLabel;
-    orb->setPixmap(Chrome::icon(Chrome::Glyph::Bond).pixmap(19, 19));
+    orb->setPixmap(Chrome::brandIcon().pixmap(20, 20));
+    orb->setToolTip(tr("Bond IDE"));
     headLayout->addWidget(orb);
     headLayout->addWidget(text(tr("Workspace"), "workspaceHeaderTitle"));
     headLayout->addStretch();

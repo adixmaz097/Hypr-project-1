@@ -10,6 +10,7 @@ public:
     void setPath(const QString &path);
     QString path() const { return path_; }
     void goTo(int line, int column);
+    void setAppearance(int fontSize, bool showLineNumbers);
     int gutterWidth() const;
     void drawGutter(QPaintEvent *event);
 
@@ -25,6 +26,7 @@ private:
     QWidget *gutter_;
     QSyntaxHighlighter *highlighter_ = nullptr;
     QString path_;
+    bool showLineNumbers_ = true;
 };
 
 class OutputPane final : public QPlainTextEdit {

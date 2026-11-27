@@ -4,6 +4,10 @@
 #include "workspacechrome.h"
 
 #include <QAction>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFile>
@@ -16,9 +20,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -93,8 +101,15 @@ QToolButton *toolButton(QAction *action, const char *name = "quietButton",
     button->setDefaultAction(action);
     button->setToolButtonStyle(style);
     button->setIconSize(QSize(16, 16));
-    button->setAccessibleName(action->text());
-    QObject::connect(action, &QAction::changed, button, [button, action] { button->setAccessibleName(action->text()); });
+    const auto syncLabel = [button, action] {
+        const auto tooltip = action->toolTip();
+        const auto shortcut = action->shortcut().toString(QKeySequence::NativeText);
+        button->setToolTip(!shortcut.isEmpty() && !tooltip.contains(shortcut) ?
+            QStringLiteral("%1 (%2)").arg(tooltip, shortcut) : tooltip);
+        button->setAccessibleName(action->text());
+    };
+    syncLabel();
+    QObject::connect(action, &QAction::changed, button, syncLabel);
     return button;
 }
 
@@ -106,9 +121,12 @@ QToolButton *iconButton(QAction *action, const char *name = "iconButton") {
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setObjectName(QStringLiteral("bondWindow"));
     setWindowTitle(QStringLiteral("Bond"));
-    setWindowIcon(Chrome::icon(Glyph::Bond));
+    setWindowIcon(Chrome::brandIcon());
     resize(1320, 795);
     setMinimumSize(770, 500);
+    const QSettings settings;
+    editorFontSize_ = qBound(9, settings.value(QStringLiteral("editor/fontSize"), 13).toInt(), 28);
+    showLineNumbers_ = settings.value(QStringLiteral("editor/lineNumbers"), true).toBool();
 
     auto makeAction = [this](const QString &text, const QKeySequence &shortcut, auto callback) {
         auto *action = new QAction(text, this);
@@ -117,6 +135,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         connect(action, &QAction::triggered, this, callback);
         return action;
     };
+    auto *settingsAction = makeAction(tr("Settings"), QKeySequence(QStringLiteral("Ctrl+,")), &MainWindow::showSettings);
+    settingsAction->setIcon(Chrome::icon(Glyph::Gear));
     auto *newAction = makeAction(tr("New File"), QKeySequence::New, [this] { addEditor({}); });
     newProjectAction_ = makeAction(tr("New C++ Project…"), {}, &MainWindow::newProject);
     openFileAction_ = makeAction(tr("Open File…"), QKeySequence::Open, &MainWindow::openFile);
@@ -158,18 +178,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     headerLayout->setContentsMargins(11, 0, 9, 0);
     headerLayout->setSpacing(4);
     auto *mark = new QLabel;
-    mark->setPixmap(windowIcon().pixmap(25, 25));
+    mark->setObjectName(QStringLiteral("bondLogo"));
+    mark->setPixmap(windowIcon().pixmap(29, 29));
+    mark->setToolTip(tr("Bond IDE"));
     headerLayout->addWidget(mark);
     headerLayout->addSpacing(3);
     headerLayout->addWidget(label(QStringLiteral("Bond"), "brand"));
     headerLayout->addWidget(label(tr("IDE"), "brandTag"), 0, Qt::AlignVCenter);
-    headerLayout->addStretch(1);
+    headerLayout->addSpacing(12);
     auto *codeAction = makeAction(tr("Code"), {}, [this] {
         outputAction_->setChecked(false);
         if (auto *editor = activeEditor()) editor->setFocus();
     });
-    codeAction->setCheckable(true);
-    codeAction->setChecked(true);
     outputAction_ = makeAction(tr("Output"), QKeySequence(QStringLiteral("Ctrl+`")), [] {});
     outputAction_->setCheckable(true);
     outputAction_->setIcon(Chrome::icon(Glyph::Terminal));
@@ -185,32 +205,100 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         handleWorkspaceCommand(QStringLiteral("help"));
     });
     helpAction->setIcon(Chrome::icon(Glyph::Help));
-    connect(outputAction_, &QAction::toggled, this, [codeAction](bool visible) { codeAction->setChecked(!visible); });
-    connect(codeAction, &QAction::triggered, this, [this, codeAction] { codeAction->setChecked(!outputAction_->isChecked()); });
-    headerLayout->addWidget(toolButton(codeAction, "navButton"));
-    headerLayout->addWidget(toolButton(outputAction_, "navButton"));
-    headerLayout->addWidget(toolButton(helpAction, "navButton"));
-    headerLayout->addStretch(5);
+    auto *explorerAction = makeAction(tr("Explorer"), QKeySequence(QStringLiteral("Ctrl+Shift+E")), [] {});
+    explorerAction->setCheckable(true);
+    explorerAction->setChecked(true);
+    explorerAction->setIcon(Chrome::icon(Glyph::Files));
+    auto *menus = new QMenuBar;
+    menus->setObjectName(QStringLiteral("workspaceMenus"));
+    menus->setNativeMenuBar(false);
+    menus->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
+    auto *fileMenu = menus->addMenu(tr("&File"));
+    fileMenu->addActions({newAction, newProjectAction_, openFileAction_, openFolderAction_});
+    fileMenu->addSeparator();
+    auto *saveAll = makeAction(tr("Save All"), QKeySequence(QStringLiteral("Ctrl+Alt+S")), [this] {
+        for (int i = 0; i < tabs_->count(); ++i) {
+            auto *editor = static_cast<Editor *>(tabs_->widget(i));
+            if (editor->document()->isModified() && !save(editor)) break;
+        }
+    });
+    fileMenu->addActions({saveAction_, saveAsAction_, saveAll, closeAction_});
+    fileMenu->addSeparator();
+    fileMenu->addAction(settingsAction);
+    fileMenu->addAction(makeAction(tr("Exit"), QKeySequence::Quit, [this] { close(); }));
+
+    auto *editMenu = menus->addMenu(tr("&Edit"));
+    auto edit = [this, editMenu, &makeAction](const QString &title, const QKeySequence &key,
+                                            void (QPlainTextEdit::*operation)()) {
+        auto *action = makeAction(title, key, [this, operation] {
+            if (auto *editor = activeEditor()) (editor->*operation)();
+        });
+        removeAction(action);
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        editMenu->addAction(action);
+        editorActions_.append(action);
+    };
+    edit(tr("Undo"), QKeySequence::Undo, &QPlainTextEdit::undo);
+    edit(tr("Redo"), QKeySequence::Redo, &QPlainTextEdit::redo);
+    editMenu->addSeparator();
+    edit(tr("Cut"), QKeySequence::Cut, &QPlainTextEdit::cut);
+    edit(tr("Copy"), QKeySequence::Copy, &QPlainTextEdit::copy);
+    edit(tr("Paste"), QKeySequence::Paste, &QPlainTextEdit::paste);
+    editMenu->addSeparator();
+    addEditorAction(editMenu, tr("Find…"), QKeySequence::Find, &MainWindow::findText);
+    addEditorAction(editMenu, tr("Find Next"), QKeySequence::FindNext, &MainWindow::findNext);
+    addEditorAction(editMenu, tr("Find Previous"), QKeySequence::FindPrevious, &MainWindow::findPrevious);
+    addEditorAction(editMenu, tr("Replace All…"), QKeySequence::Replace, &MainWindow::replaceText);
+
+    auto *selectionMenu = menus->addMenu(tr("&Selection"));
+    auto *selectAll = makeAction(tr("Select All"), QKeySequence::SelectAll, [this] {
+        if (auto *editor = activeEditor()) editor->selectAll();
+    });
+    removeAction(selectAll);
+    selectAll->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    editorActions_.append(selectAll);
+    selectionMenu->addAction(selectAll);
+    addEditorAction(selectionMenu, tr("Select Line"), QKeySequence(QStringLiteral("Ctrl+L")), &MainWindow::selectLine);
+    addEditorAction(selectionMenu, tr("Clear Selection"), {}, &MainWindow::clearSelection);
+
+    auto *viewMenu = menus->addMenu(tr("&View"));
+    viewMenu->addActions({codeAction, explorerAction, outputAction_, panelAction});
+    viewMenu->addSeparator();
+    lineNumbersAction_ = makeAction(tr("Show Line Numbers"), {}, [this](bool checked) {
+        setEditorAppearance(editorFontSize_, checked);
+    });
+    lineNumbersAction_->setCheckable(true);
+    lineNumbersAction_->setChecked(showLineNumbers_);
+    viewMenu->addAction(lineNumbersAction_);
+    viewMenu->addAction(makeAction(tr("Increase Editor Font"), QKeySequence::ZoomIn,
+        [this] { setEditorAppearance(editorFontSize_ + 1, showLineNumbers_); }));
+    viewMenu->addAction(makeAction(tr("Decrease Editor Font"), QKeySequence::ZoomOut,
+        [this] { setEditorAppearance(editorFontSize_ - 1, showLineNumbers_); }));
+    viewMenu->addAction(makeAction(tr("Reset Editor Font"), QKeySequence(QStringLiteral("Ctrl+0")),
+        [this] { setEditorAppearance(13, showLineNumbers_); }));
+    viewMenu->addSeparator();
+    viewMenu->addActions({settingsAction, helpAction});
+
+    auto *goMenu = menus->addMenu(tr("&Go"));
+    addEditorAction(goMenu, tr("Go to Line…"), QKeySequence(QStringLiteral("Ctrl+G")), &MainWindow::goToLine);
+    goMenu->addSeparator();
+    auto switchTab = [this](int direction) {
+        const auto count = tabs_->count();
+        if (count > 1) tabs_->setCurrentIndex((tabs_->currentIndex() + direction + count) % count);
+        if (auto *editor = activeEditor()) editor->setFocus();
+    };
+    goMenu->addAction(makeAction(tr("Next Tab"), QKeySequence(QStringLiteral("Ctrl+Tab")), [switchTab] { switchTab(1); }));
+    goMenu->addAction(makeAction(tr("Previous Tab"), QKeySequence(QStringLiteral("Ctrl+Shift+Tab")), [switchTab] { switchTab(-1); }));
+
+    auto *runMenu = menus->addMenu(tr("&Run"));
+    runMenu->addActions({runAction_, runFileAction_, stopAction_});
+    headerLayout->addWidget(menus, 0, Qt::AlignVCenter);
+    headerLayout->addStretch();
     headerLayout->addWidget(iconButton(openFolderAction_));
     headerLayout->addWidget(iconButton(saveAction_));
     headerLayout->addWidget(iconButton(stopAction_));
     headerLayout->addWidget(iconButton(runAction_, "runButton"));
     headerLayout->addWidget(iconButton(panelAction));
-    headerLayout->addSpacing(4);
-    auto *configMenu = new QMenu(this);
-    auto *fileMenu = configMenu->addMenu(tr("File"));
-    fileMenu->addActions({newAction, newProjectAction_, openFileAction_, openFolderAction_});
-    fileMenu->addSeparator();
-    fileMenu->addActions({saveAction_, saveAsAction_, closeAction_});
-    auto *runMenu = configMenu->addMenu(tr("Run"));
-    runMenu->addActions({runAction_, runFileAction_, stopAction_});
-    configMenu->addActions({outputAction_, panelAction, helpAction});
-    auto *config = new QToolButton;
-    config->setObjectName(QStringLiteral("configButton"));
-    config->setText(tr("Config"));
-    config->setPopupMode(QToolButton::InstantPopup);
-    config->setMenu(configMenu);
-    headerLayout->addWidget(config);
     layout->addWidget(header);
 
     auto *content = new QWidget;
@@ -224,10 +312,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *railLayout = new QVBoxLayout(rail);
     railLayout->setContentsMargins(7, 7, 7, 7);
     railLayout->setSpacing(5);
-    auto *explorerAction = makeAction(tr("Explorer"), QKeySequence(QStringLiteral("Ctrl+Shift+E")), [] {});
-    explorerAction->setCheckable(true);
-    explorerAction->setChecked(true);
-    explorerAction->setIcon(Chrome::icon(Glyph::Files));
     railLayout->addWidget(iconButton(explorerAction, "railButton"));
     railLayout->addWidget(iconButton(openFileAction_, "railButton"));
     railLayout->addWidget(iconButton(newProjectAction_, "railButton"));
@@ -235,6 +319,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     railLayout->addWidget(iconButton(panelAction, "railButton"));
     railLayout->addStretch();
     railLayout->addWidget(iconButton(helpAction, "railButton"));
+    auto *settingsButton = iconButton(settingsAction, "railButton");
+    settingsButton->setProperty("settingsButton", true);
+    railLayout->addWidget(settingsButton);
     contentLayout->addWidget(rail);
 
     auto *workspace = new QSplitter(Qt::Horizontal);
@@ -273,6 +360,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     openEditorLayout->setSpacing(6);
     auto *openEditorIcon = new QLabel;
     openEditorIcon->setPixmap(fileIcon({}).pixmap(14, 14));
+    openEditorIcon->setToolTip(tr("Active editor"));
     openEditorLayout->addWidget(openEditorIcon);
     openEditorLabel_ = label({}, "sidebarFileLabel");
     openEditorLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -474,7 +562,9 @@ Editor *MainWindow::activeEditor() const {
 
 Editor *MainWindow::addEditor(const QString &path, const QString &text) {
     auto *editor = new Editor;
+    editor->addActions(editorActions_);
     editor->setPath(path);
+    editor->setAppearance(editorFontSize_, showLineNumbers_);
     editor->setPlainText(text);
     editor->document()->setModified(false);
     const int index = tabs_->addTab(editor, fileIcon(path), {});
@@ -639,12 +729,12 @@ void MainWindow::refreshUi() {
     const bool idle = state == BuildRunner::State::Idle;
     workspacePanel_->setContext(project, editor != nullptr);
     runAction_->setText(project ? tr("Run Project") : tr("Run File"));
-    runAction_->setToolTip(project ? tr("Save project files, build a CMake target, and run it (F5)") :
-                                    tr("Build and run the current C++ file (F5)"));
+    runAction_->setToolTip(project ? tr("Run Project") : tr("Run File"));
     runAction_->setEnabled((project || canRunFile) && idle);
     runFileAction_->setEnabled(canRunFile && idle);
     stopAction_->setEnabled(state == BuildRunner::State::Configuring || state == BuildRunner::State::ChoosingTarget ||
                             state == BuildRunner::State::Building || state == BuildRunner::State::Running);
+    for (auto *action : editorActions_) action->setEnabled(editor != nullptr);
     saveAction_->setEnabled(editor);
     saveAsAction_->setEnabled(editor);
     closeAction_->setEnabled(editor);
@@ -668,6 +758,165 @@ void MainWindow::refreshUi() {
         openEditorLabel_->setText(tr("No file open"));
         openEditorLabel_->setToolTip({});
         setWindowTitle(QStringLiteral("Bond"));
+    }
+}
+
+QAction *MainWindow::addEditorAction(QMenu *menu, const QString &text, const QKeySequence &shortcut,
+                                      void (MainWindow::*handler)()) {
+    auto *action = menu->addAction(text);
+    action->setShortcut(shortcut);
+    action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    connect(action, &QAction::triggered, this, handler);
+    editorActions_.append(action);
+    return action;
+}
+
+void MainWindow::showSettings() {
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("bondSettings"));
+    dialog.setWindowTitle(tr("Bond Settings"));
+    dialog.setMinimumWidth(330);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(18, 16, 18, 14);
+    layout->setSpacing(12);
+    layout->addWidget(label(tr("Editor appearance"), "emptyTitle"));
+    auto *form = new QFormLayout;
+    auto *fontSize = new QSpinBox;
+    fontSize->setRange(9, 28);
+    fontSize->setValue(editorFontSize_);
+    fontSize->setSuffix(tr(" px"));
+    form->addRow(tr("Font size"), fontSize);
+    auto *lineNumbers = new QCheckBox(tr("Show line numbers"));
+    lineNumbers->setChecked(showLineNumbers_);
+    form->addRow(lineNumbers);
+    layout->addLayout(form);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted) {
+        setEditorAppearance(fontSize->value(), lineNumbers->isChecked());
+        statusMessage_->setText(tr("Editor settings saved."));
+    }
+}
+
+void MainWindow::setEditorAppearance(int fontSize, bool lineNumbers) {
+    editorFontSize_ = qBound(9, fontSize, 28);
+    showLineNumbers_ = lineNumbers;
+    const QSignalBlocker block(lineNumbersAction_);
+    lineNumbersAction_->setChecked(showLineNumbers_);
+    for (int i = 0; i < tabs_->count(); ++i)
+        static_cast<Editor *>(tabs_->widget(i))->setAppearance(editorFontSize_, showLineNumbers_);
+    QSettings settings;
+    settings.setValue(QStringLiteral("editor/fontSize"), editorFontSize_);
+    settings.setValue(QStringLiteral("editor/lineNumbers"), showLineNumbers_);
+}
+
+void MainWindow::findText() {
+    auto *editor = activeEditor();
+    if (!editor) return;
+    bool accepted = false;
+    const auto selection = editor->textCursor().selectedText();
+    const auto term = QInputDialog::getText(this, tr("Find in File"), tr("Find:"), QLineEdit::Normal,
+        selection.isEmpty() || selection.contains(QChar::ParagraphSeparator) ? searchText_ : selection, &accepted);
+    if (!accepted || term.isEmpty()) return;
+    searchText_ = term;
+    findNext();
+}
+
+void MainWindow::findNext() {
+    if (searchText_.isEmpty()) findText();
+    else findFromCursor(false);
+}
+
+void MainWindow::findPrevious() {
+    if (searchText_.isEmpty()) findText();
+    else findFromCursor(true);
+}
+
+void MainWindow::findFromCursor(bool backwards) {
+    auto *editor = activeEditor();
+    if (!editor) return;
+    const auto flags = backwards ? QTextDocument::FindFlags(QTextDocument::FindBackward) : QTextDocument::FindFlags{};
+    if (!editor->find(searchText_, flags)) {
+        const auto original = editor->textCursor();
+        auto cursor = original;
+        cursor.movePosition(backwards ? QTextCursor::End : QTextCursor::Start);
+        editor->setTextCursor(cursor);
+        if (!editor->find(searchText_, flags)) {
+            editor->setTextCursor(original);
+            statusMessage_->setText(tr("No match found."));
+        } else {
+            statusMessage_->setText(tr("Search wrapped."));
+        }
+    } else {
+        statusMessage_->setText(tr("Match found."));
+    }
+    editor->setFocus();
+}
+
+void MainWindow::replaceText() {
+    auto *editor = activeEditor();
+    if (!editor) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Replace All in File"));
+    dialog.setMinimumWidth(350);
+    auto *form = new QFormLayout(&dialog);
+    auto *search = new QLineEdit(searchText_);
+    auto *replacement = new QLineEdit;
+    form->addRow(tr("Find:"), search);
+    form->addRow(tr("Replace with:"), replacement);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto *replaceAll = buttons->addButton(tr("Replace All"), QDialogButtonBox::AcceptRole);
+    replaceAll->setEnabled(!search->text().isEmpty());
+    connect(search, &QLineEdit::textChanged, replaceAll, [replaceAll](const QString &text) {
+        replaceAll->setEnabled(!text.isEmpty());
+    });
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || search->text().isEmpty()) return;
+    searchText_ = search->text();
+    const auto value = replacement->text();
+    QTextCursor editBlock(editor->document());
+    editBlock.beginEditBlock();
+    auto match = editor->document()->find(searchText_, 0);
+    int count = 0;
+    while (!match.isNull()) {
+        match.insertText(value);
+        ++count;
+        match = editor->document()->find(searchText_, match.position());
+    }
+    editBlock.endEditBlock();
+    statusMessage_->setText(tr("Replaced %n occurrence(s).", nullptr, count));
+    editor->setFocus();
+}
+
+void MainWindow::selectLine() {
+    if (auto *editor = activeEditor()) {
+        auto cursor = editor->textCursor();
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        editor->setTextCursor(cursor);
+        editor->setFocus();
+    }
+}
+
+void MainWindow::clearSelection() {
+    if (auto *editor = activeEditor()) {
+        auto cursor = editor->textCursor();
+        cursor.clearSelection();
+        editor->setTextCursor(cursor);
+        editor->setFocus();
+    }
+}
+
+void MainWindow::goToLine() {
+    if (auto *editor = activeEditor()) {
+        bool accepted = false;
+        const auto line = QInputDialog::getInt(this, tr("Go to Line"), tr("Line number:"),
+            editor->textCursor().blockNumber() + 1, 1, editor->blockCount(), 1, &accepted);
+        if (accepted) editor->goTo(line, 1);
     }
 }
 

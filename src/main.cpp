@@ -2,13 +2,20 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QCheckBox>
+#include <QDialog>
 #include <QLineEdit>
+#include <QMenuBar>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QStyleFactory>
+#include <QSettings>
+#include <QSpinBox>
 #include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <memory>
 
 namespace {
 const auto theme = R"qss(
@@ -48,15 +55,13 @@ QToolButton#railButton { min-height: 30px; }
 QToolButton#railButton:checked { background: #2e2b30; border-color: #39333c; }
 QToolButton#statusButton { min-height: 20px; }
 QToolButton#iconButton:focus, QToolButton#runButton:focus, QToolButton#railButton:focus, QToolButton#statusButton:focus { border-color: #a98db2; }
-QToolButton#navButton { background: transparent; color: #aaa7a2; border: 0; border-radius: 0;
-    border-bottom: 2px solid transparent; padding: 8px 9px 6px; font-size: 12px; }
-QToolButton#navButton:hover { color: #e8e3db; background: #222120; }
-QToolButton#navButton:checked { color: #f1edf1; border-bottom-color: #be9dca; }
-QToolButton#navButton:focus { background: #262225; }
+QMenuBar#workspaceMenus { background: transparent; color: #bdb8b1; spacing: 2px; }
+QMenuBar#workspaceMenus::item { background: transparent; padding: 5px 8px; border-radius: 3px; }
+QMenuBar#workspaceMenus::item:selected { background: #302b30; color: #f3eef3; }
+QMenuBar#workspaceMenus::item:pressed { background: #3a313b; color: #f3eef3; }
 QToolButton#sidebarAction { text-align: left; font-size: 12px; padding: 5px; background: #1e1d1c; border-color: #2d2b29; color: #c5c1b9; }
 QToolButton#sidebarAction:hover { background: #2b2828; }
 QToolButton#sidebarAction:focus { border-color: #a98db2; }
-QToolButton#configButton { padding: 4px 8px; font-size: 12px; }
 QToolButton#quietButton, QPushButton#quietButton { font-size: 11px; padding: 4px 7px; }
 QMenu { background: #20201e; border: 1px solid #393633; padding: 4px; }
 QMenu::item { padding: 6px 24px 6px 22px; }
@@ -75,7 +80,7 @@ QPlainTextEdit { background: #111111; color: #d7d4cb; selection-background-color
 QPlainTextEdit#output { background: #121211; }
 QWidget#console, QWidget#consoleHeader { background: #191918; }
 QWidget#consoleHeader { border-bottom: 1px solid #2a2827; }
-QLineEdit, QComboBox { background: #1b1a19; border: 1px solid #3a3633; border-radius: 5px; padding: 5px; }
+QLineEdit, QComboBox, QSpinBox { background: #1b1a19; border: 1px solid #3a3633; border-radius: 5px; padding: 5px; }
 QLineEdit:focus { border-color: #ad8fb6; }
 QLineEdit:disabled { border-color: #292725; }
 QSplitter::handle { background: #272624; }
@@ -136,24 +141,62 @@ void applyTheme(QApplication &app) {
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+    const bool smoke = app.arguments().contains(QStringLiteral("--smoke-test"));
+    std::unique_ptr<QTemporaryDir> testSettings;
+    if (smoke) {
+        testSettings = std::make_unique<QTemporaryDir>();
+        if (!testSettings->isValid()) return 1;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings->path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, testSettings->path());
+    }
+    app.setOrganizationName(QStringLiteral("Bond"));
     app.setApplicationName(QStringLiteral("Bond"));
     app.setApplicationVersion(QStringLiteral("0.2.0"));
     applyTheme(app);
     MainWindow window;
     window.show();
-    if (app.arguments().contains(QStringLiteral("--smoke-test"))) {
+    if (smoke) {
         QTimer::singleShot(0, &app, [&] {
             const auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("editorTabs"));
             const auto *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("editor"));
             const auto *output = window.findChild<QPlainTextEdit *>(QStringLiteral("output"));
             const auto *panel = window.findChild<QWidget *>(QStringLiteral("workspacePanel"));
             auto *command = window.findChild<QLineEdit *>(QStringLiteral("commandInput"));
+            const auto *menus = window.findChild<QMenuBar *>(QStringLiteral("workspaceMenus"));
+            QStringList titles;
+            if (menus) for (const auto *menu : menus->actions()) titles.append(QString(menu->text()).remove(u'&'));
+            auto *rail = window.findChild<QWidget *>(QStringLiteral("activityRail"));
+            QToolButton *settings = nullptr;
+            bool tooltipsPresent = rail != nullptr;
+            if (rail) for (auto *button : rail->findChildren<QToolButton *>()) {
+                tooltipsPresent &= !button->toolTip().isEmpty();
+                if (button->property("settingsButton").toBool()) settings = button;
+            }
+            const bool chromeReady = titles == QStringList{QStringLiteral("File"), QStringLiteral("Edit"),
+                QStringLiteral("Selection"), QStringLiteral("View"), QStringLiteral("Go"), QStringLiteral("Run")} &&
+                tooltipsPresent && settings && !window.windowIcon().pixmap(24, 24).isNull();
             const bool ready = tabs && tabs->count() == 1 && editor && editor->isVisible() &&
                 editor->toPlainText().contains(QStringLiteral("Hello from Bond!")) &&
                 output && output->isReadOnly() && !output->isVisible() && panel && panel->isVisible() && command;
-            if (!ready) { app.exit(1); return; }
+            if (!ready || !chromeReady) { app.exit(1); return; }
             const auto screenshot = qEnvironmentVariable("BOND_SMOKE_SCREENSHOT");
             if (!screenshot.isEmpty() && !window.grab().save(screenshot)) { app.exit(1); return; }
+            bool openedSettings = false;
+            QTimer::singleShot(0, &window, [&] {
+                if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                    openedSettings = dialog->objectName() == u"bondSettings";
+                    auto *fontSize = dialog->findChild<QSpinBox *>();
+                    auto *lineNumbers = dialog->findChild<QCheckBox *>();
+                    if (!openedSettings || !fontSize || !lineNumbers) { dialog->reject(); return; }
+                    fontSize->setValue(17);
+                    lineNumbers->setChecked(false);
+                    dialog->accept();
+                }
+            });
+            settings->click();
+            const bool preferencesApplied = openedSettings && editor->font().pixelSize() == 17 &&
+                !QSettings().value(QStringLiteral("editor/lineNumbers"), true).toBool();
             command->setText(QStringLiteral("output"));
             QMetaObject::invokeMethod(command, "returnPressed", Qt::DirectConnection);
             const bool opened = output->isVisible();
@@ -167,7 +210,7 @@ int main(int argc, char *argv[]) {
             const bool panelHidden = !panel->isVisible();
             toggle->trigger();
             closeTab->click();
-            app.exit(opened && cleared && panelHidden && panel->isVisible() && tabs->count() == 0 ? 0 : 1);
+            app.exit(preferencesApplied && opened && cleared && panelHidden && panel->isVisible() && tabs->count() == 0 ? 0 : 1);
         });
     }
     return app.exec();

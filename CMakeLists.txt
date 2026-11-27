@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
 
@@ -20,7 +21,13 @@ add_executable(Bond WIN32 MACOSX_BUNDLE
     src/mainwindow.cpp src/mainwindow.h
     src/editor.cpp src/editor.h
     src/workspacechrome.cpp src/workspacechrome.h
+    assets/bond.qrc
 )
+if(WIN32)
+    enable_language(RC)
+    target_sources(Bond PRIVATE assets/bond.rc)
+    target_include_directories(Bond PRIVATE assets)
+endif()
 target_link_libraries(Bond PRIVATE Qt6::Widgets bond_runner)
 set_target_properties(Bond PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME Bond
