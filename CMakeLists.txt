@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.21)
+project(Bond VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
+
+add_library(bond_runner STATIC src/buildrunner.cpp src/buildrunner.h)
+target_link_libraries(bond_runner PUBLIC Qt6::Core)
+target_include_directories(bond_runner PUBLIC src)
+
+add_executable(Bond WIN32 MACOSX_BUNDLE
+    src/main.cpp
+    src/mainwindow.cpp src/mainwindow.h
+    src/editor.cpp src/editor.h
+)
+target_link_libraries(Bond PRIVATE Qt6::Widgets bond_runner)
+set_target_properties(Bond PROPERTIES
+    MACOSX_BUNDLE_BUNDLE_NAME Bond
+    MACOSX_BUNDLE_GUI_IDENTIFIER dev.bond.ide
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(bond_runner_test tests/buildrunner_test.cpp)
+    target_link_libraries(bond_runner_test PRIVATE bond_runner)
+    add_test(NAME bond.runner COMMAND bond_runner_test)
+    set_tests_properties(bond.runner PROPERTIES TIMEOUT 45 SKIP_RETURN_CODE 77)
+    add_test(NAME bond.ui_smoke COMMAND Bond --smoke-test)
+    set_tests_properties(bond.ui_smoke PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

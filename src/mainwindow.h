@@ -1,0 +1,57 @@
+#pragma once
+
+#include "buildrunner.h"
+#include <QMainWindow>
+
+class QAction;
+class Editor;
+class QFileSystemModel;
+class QLabel;
+class QLineEdit;
+class OutputPane;
+class QPushButton;
+class QStackedWidget;
+class QTabWidget;
+class QTreeView;
+
+class MainWindow final : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(QWidget *parent = nullptr);
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
+private:
+    Editor *activeEditor() const;
+    Editor *addEditor(const QString &path, const QString &text = {});
+    Editor *openPath(const QString &path);
+    void openFolder();
+    void openFile();
+    bool save(Editor *editor, bool choosePath = false);
+    bool confirmClose(Editor *editor);
+    void refreshTab(Editor *editor);
+    void refreshUi();
+    void runActiveFile();
+
+    QTabWidget *tabs_;
+    QFileSystemModel *fileModel_;
+    QStackedWidget *projectStack_;
+    QTreeView *tree_;
+    OutputPane *output_;
+    QLineEdit *input_;
+    QPushButton *eofButton_;
+    QLabel *projectLabel_;
+    QLabel *statusMessage_;
+    QLabel *cursorLabel_;
+    QLabel *languageLabel_;
+    QAction *saveAction_;
+    QAction *saveAsAction_;
+    QAction *runAction_;
+    QAction *stopAction_;
+    QAction *closeAction_;
+    BuildRunner runner_;
+    QString projectPath_;
+    QString runDirectory_;
+    bool inputClosed_ = true;
+};
