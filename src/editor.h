@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QPlainTextEdit>
+#include <QSet>
 #include <QSyntaxHighlighter>
 #include <QRegularExpression>
 
@@ -10,6 +11,7 @@ public:
     void setPath(const QString &path);
     QString path() const { return path_; }
     void goTo(int line, int column);
+    void setBreakpoints(const QSet<int> &lines);
     void setAppearance(int fontSize, bool showLineNumbers);
     int gutterWidth() const;
     void drawGutter(QPaintEvent *event);
@@ -26,6 +28,7 @@ private:
     QWidget *gutter_;
     QSyntaxHighlighter *highlighter_ = nullptr;
     QString path_;
+    QSet<int> breakpoints_;
     bool showLineNumbers_ = true;
 };
 

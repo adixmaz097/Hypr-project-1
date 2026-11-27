@@ -30,6 +30,20 @@ QIcon Chrome::icon(Glyph glyph, const QColor &color) {
     switch (glyph) {
     case Glyph::Files:
         box(7, 6, 13, 14); path({{4,17},{4,4},{16,4}}); path({{10,10},{16,10}}); break;
+    case Glyph::Search:
+        p.drawEllipse(QRectF(4,4,11,11)); path({{13.5,13.5},{20.5,20.5}}); break;
+    case Glyph::Branch:
+        p.drawEllipse(QRectF(4,3,5.5,5.5)); p.drawEllipse(QRectF(4,15.5,5.5,5.5)); p.drawEllipse(QRectF(15,6,5.5,5.5));
+        path({{6.75,8.5},{6.75,15.5}});
+        { QPainterPath branch(QPointF(6.75,15.5)); branch.cubicTo(7,11.5,17.75,17,17.75,11.5); p.drawPath(branch); } break;
+    case Glyph::Debug:
+        path({{5,13},{5,3.5},{20.5,12},{13.5,16}}, false);
+        p.drawEllipse(QRectF(4.8,14,6.4,6.5)); path({{8,15},{8,19.5}});
+        path({{3,14},{5.4,15.5}}); path({{12.9,14},{10.5,15.5}});
+        path({{2.5,18},{4.7,18}}); path({{11.3,18},{13.5,18}}); break;
+    case Glyph::Extensions:
+        box(3.5,5,6.5,6.5,.8); box(3.5,14,6.5,6.5,.8); box(12.5,14,6.5,6.5,.8);
+        path({{16,2.5},{21,7.5},{16,12.5},{11,7.5}}, true); break;
     case Glyph::Folder:
         path({{3.5,7},{9,7},{11,9},{20.5,9},{20.5,18.5},{3.5,18.5}}, true); break;
     case Glyph::File: case Glyph::Cpp: case Glyph::Header:

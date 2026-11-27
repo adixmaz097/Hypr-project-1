@@ -1,5 +1,7 @@
 <RCC>
     <qresource prefix="/bond">
         <file alias="logo.png">bond.png</file>
+        <file alias="google-sans.ttf">google-sans.ttf</file>
+        <file alias="google-sans-OFL.txt">google-sans-OFL.txt</file>
     </qresource>
 </RCC>

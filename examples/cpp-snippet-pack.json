@@ -1,0 +1,14 @@
+{
+  "id": "examples.cpp-helpers",
+  "name": "Example C++ Helpers",
+  "snippets": [
+    {
+      "name": "Function skeleton",
+      "body": "void doWork() {\n    // Add implementation here.\n}\n"
+    },
+    {
+      "name": "Print a message",
+      "body": "std::cout << \"Hello from Bond!\\n\";\n"
+    }
+  ]
+}

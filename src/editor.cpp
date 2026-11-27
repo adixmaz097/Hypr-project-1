@@ -113,6 +113,11 @@ int Editor::gutterWidth() const {
     return 20 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * qMax(2, int(QString::number(blockCount()).size()));
 }
 
+void Editor::setBreakpoints(const QSet<int> &lines) {
+    breakpoints_ = lines;
+    gutter_->update();
+}
+
 void Editor::setAppearance(int fontSize, bool showLineNumbers) {
     auto codeFont = font();
     codeFont.setPixelSize(fontSize);
@@ -174,6 +179,11 @@ void Editor::drawGutter(QPaintEvent *event) {
         const int top = qRound(blockBoundingGeometry(block).top() + contentOffset().y());
         if (top > event->rect().bottom()) break;
         if (block.isVisible() && top + blockBoundingRect(block).height() >= event->rect().top()) {
+            if (breakpoints_.contains(block.blockNumber() + 1)) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor("#d88983"));
+                painter.drawEllipse(QPointF(7, top + fontMetrics().height() / 2.0), 3, 3);
+            }
             painter.setPen(QColor(block.blockNumber() == active ? QStringLiteral("#b5abae") : QStringLiteral("#807b75")));
             painter.drawText(0, top, gutter_->width() - 9, fontMetrics().height(),
                              Qt::AlignRight, QString::number(block.blockNumber() + 1));

@@ -9,7 +9,7 @@ class QLineEdit;
 class QVBoxLayout;
 
 namespace Chrome {
-enum class Glyph { Files, Folder, File, Cpp, Header, Plus, Save, Terminal, Run, Stop, Panel, Help, Gear,
+enum class Glyph { Files, Search, Branch, Debug, Extensions, Folder, File, Cpp, Header, Plus, Save, Terminal, Run, Stop, Panel, Help, Gear,
                    Chevron, Close, Arrow, Spark, Check, Circle, Warning };
 QIcon brandIcon();
 QIcon icon(Glyph glyph, const QColor &color = QColor(QStringLiteral("#aaaaa7")));

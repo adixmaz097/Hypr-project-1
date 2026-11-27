@@ -5,6 +5,9 @@
 
 class QAction;
 class Editor;
+class SearchView;
+class GitView;
+class QListWidget;
 class QFileSystemModel;
 class QLabel;
 class QLineEdit;
@@ -37,8 +40,11 @@ private:
     bool confirmClose(Editor *editor);
     void refreshTab(Editor *editor);
     void refreshUi();
-    void runWorkspace();
-    void runActiveFile();
+    void runWorkspace(bool debug = false);
+    void runActiveFile(bool debug = false);
+    void toggleBreakpoint();
+    void updateBreakpoints();
+    void showGitDiff(const QString &text);
     void clearRunOutput(bool isProject);
     QAction *addEditorAction(QMenu *menu, const QString &text, const QKeySequence &shortcut, void (MainWindow::*handler)());
     void showSettings();
@@ -65,6 +71,15 @@ private:
     QLabel *statusMessage_;
     QLabel *cursorLabel_;
     QLabel *languageLabel_;
+    SearchView *searchView_;
+    GitView *gitView_;
+    QAction *debugAction_;
+    QAction *debugPanelAction_;
+    QAction *breakpointAction_;
+    QList<QAction *> debugStepActions_;
+    QLabel *debugStatus_;
+    QListWidget *debugBreakpoints_;
+    BuildRunner::Breakpoints breakpoints_;
     QAction *openFileAction_;
     QAction *openFolderAction_;
     QAction *newProjectAction_;
@@ -86,4 +101,5 @@ private:
     QString runDirectory_;
     QString runBuildDirectory_;
     bool inputClosed_ = true;
+    bool debugRunRequested_ = false;
 };

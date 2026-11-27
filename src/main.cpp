@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QDialog>
+#include <QFontDatabase>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QPalette>
@@ -11,6 +12,7 @@
 #include <QStyleFactory>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -32,7 +34,10 @@ QLabel#projectLabel { background: #1b1b19; color: #d3cec5; padding: 7px 11px; fo
 QLabel#sidebarFileLabel { color: #e0dbd5; font-size: 12px; }
 QWidget#sidebarFile { background: #21201f; border: 1px solid #2b2928; border-radius: 5px; }
 QWidget#activityRail { background: #161615; border-right: 1px solid #282726; }
-QWidget#sidebar, QTreeView { background: #151514; }
+QWidget#sidebar, QWidget#activityView, QTreeView { background: #151514; }
+QListWidget { background: #161615; alternate-background-color: #1c1b1a; border: 1px solid #2d2b29; outline: none; }
+QListWidget::item { padding: 4px; }
+QListWidget::item:selected { background: #39303c; color: #f1ecf2; }
 QWidget#explorerHeader { border-bottom: 1px solid #252422; }
 QTreeView { border: 0; padding: 5px 3px; show-decoration-selected: 1; }
 QTreeView::item { min-height: 23px; padding: 0 3px; color: #b8b4ad; }
@@ -52,7 +57,7 @@ QToolButton#runButton { background: #212b23; border-color: #334237; }
 QToolButton#runButton:hover { background: #2d3c31; }
 QToolButton#runButton:disabled { background: transparent; border-color: transparent; }
 QToolButton#railButton { min-height: 30px; }
-QToolButton#railButton:checked { background: #2e2b30; border-color: #39333c; }
+QToolButton#railButton:checked { background: #2b282d; border-color: #39333c; border-left: 2px solid #bea2c7; }
 QToolButton#statusButton { min-height: 20px; }
 QToolButton#iconButton:focus, QToolButton#runButton:focus, QToolButton#railButton:focus, QToolButton#statusButton:focus { border-color: #a98db2; }
 QMenuBar#workspaceMenus { background: transparent; color: #bdb8b1; spacing: 2px; }
@@ -119,6 +124,9 @@ QToolTip { background: #2a2725; color: #e6ded4; border: 1px solid #4a433d; paddi
 void applyTheme(QApplication &app) {
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     auto font = app.font();
+    const int googleSans = QFontDatabase::addApplicationFont(QStringLiteral(":/bond/google-sans.ttf"));
+    const auto families = QFontDatabase::applicationFontFamilies(googleSans);
+    if (!families.isEmpty()) font.setFamily(families.first());
     font.setPixelSize(13);
     app.setFont(font);
     auto palette = app.palette();
@@ -176,10 +184,28 @@ int main(int argc, char *argv[]) {
             const bool chromeReady = titles == QStringList{QStringLiteral("File"), QStringLiteral("Edit"),
                 QStringLiteral("Selection"), QStringLiteral("View"), QStringLiteral("Go"), QStringLiteral("Run")} &&
                 tooltipsPresent && settings && !window.windowIcon().pixmap(24, 24).isNull();
+            auto *activityStack = window.findChild<QStackedWidget *>(QStringLiteral("activityStack"));
+            QList<QToolButton *> activities(5, nullptr);
+            if (rail) for (auto *button : rail->findChildren<QToolButton *>()) {
+                bool valid = false;
+                const int index = button->property("activityIndex").toInt(&valid);
+                if (valid && index >= 0 && index < activities.size()) activities[index] = button;
+            }
+            bool activitiesReady = activityStack && activityStack->count() == 5 &&
+                app.font().family().contains(QStringLiteral("Google Sans"));
+            if (activitiesReady) {
+                for (int i = 1; i < activities.size(); ++i) {
+                    if (!activities.at(i)) { activitiesReady = false; break; }
+                    activities.at(i)->click();
+                    if (!activityStack->isVisible() || activityStack->currentIndex() != i) activitiesReady = false;
+                }
+                if (activities.first()) activities.first()->click();
+                else activitiesReady = false;
+            }
             const bool ready = tabs && tabs->count() == 1 && editor && editor->isVisible() &&
                 editor->toPlainText().contains(QStringLiteral("Hello from Bond!")) &&
                 output && output->isReadOnly() && !output->isVisible() && panel && panel->isVisible() && command;
-            if (!ready || !chromeReady) { app.exit(1); return; }
+            if (!ready || !chromeReady || !activitiesReady) { app.exit(1); return; }
             const auto screenshot = qEnvironmentVariable("BOND_SMOKE_SCREENSHOT");
             if (!screenshot.isEmpty() && !window.grab().save(screenshot)) { app.exit(1); return; }
             bool openedSettings = false;

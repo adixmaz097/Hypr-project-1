@@ -1,13 +1,16 @@
 #include "mainwindow.h"
+#include "activityviews.h"
 #include "editor.h"
 #include "cmakeproject.h"
 #include "workspacechrome.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFile>
@@ -15,10 +18,12 @@
 #include <QFileInfo>
 #include <QFileIconProvider>
 #include <QFileSystemModel>
+#include <QFontDatabase>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -34,6 +39,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace {
 const QString starter = QStringLiteral(
@@ -106,7 +112,7 @@ QToolButton *toolButton(QAction *action, const char *name = "quietButton",
         const auto shortcut = action->shortcut().toString(QKeySequence::NativeText);
         button->setToolTip(!shortcut.isEmpty() && !tooltip.contains(shortcut) ?
             QStringLiteral("%1 (%2)").arg(tooltip, shortcut) : tooltip);
-        button->setAccessibleName(action->text());
+        button->setAccessibleName(QString(action->text()).replace(QStringLiteral("&&"), QStringLiteral("&")));
     };
     syncLabel();
     QObject::connect(action, &QAction::changed, button, syncLabel);
@@ -146,8 +152,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     closeAction_ = makeAction(tr("Close Tab"), QKeySequence::Close, [this] {
         if (tabs_->currentIndex() >= 0) emit tabs_->tabCloseRequested(tabs_->currentIndex());
     });
-    runAction_ = makeAction(tr("Run File"), QKeySequence(Qt::Key_F5), &MainWindow::runWorkspace);
-    runFileAction_ = makeAction(tr("Run Current File"), QKeySequence(QStringLiteral("Ctrl+F5")), &MainWindow::runActiveFile);
+    runAction_ = makeAction(tr("Run File"), QKeySequence(Qt::Key_F5), [this] { runWorkspace(); });
+    runFileAction_ = makeAction(tr("Run Current File"), QKeySequence(QStringLiteral("Ctrl+F5")), [this] { runActiveFile(); });
     stopAction_ = makeAction(tr("Stop"), QKeySequence(QStringLiteral("Shift+F5")), [this] { runner_.stop(); });
     newProjectAction_->setIcon(Chrome::icon(Glyph::Plus));
     openFileAction_->setIcon(Chrome::icon(Glyph::File));
@@ -205,10 +211,39 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         handleWorkspaceCommand(QStringLiteral("help"));
     });
     helpAction->setIcon(Chrome::icon(Glyph::Help));
-    auto *explorerAction = makeAction(tr("Explorer"), QKeySequence(QStringLiteral("Ctrl+Shift+E")), [] {});
-    explorerAction->setCheckable(true);
+    auto *railActions = new QActionGroup(this);
+    railActions->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
+    auto railAction = [&](const QString &name, const QString &shortcut, Glyph glyph) {
+        auto *action = makeAction(name, QKeySequence(shortcut), [] {});
+        action->setCheckable(true);
+        action->setIcon(Chrome::icon(glyph));
+        railActions->addAction(action);
+        return action;
+    };
+    auto *explorerAction = railAction(tr("Explorer"), QStringLiteral("Ctrl+Shift+E"), Glyph::Files);
+    auto *searchAction = railAction(tr("Search"), QStringLiteral("Ctrl+Shift+F"), Glyph::Search);
+    auto *gitAction = railAction(tr("Source Control"), QStringLiteral("Ctrl+Shift+G"), Glyph::Branch);
+    debugPanelAction_ = railAction(tr("Run && Debug"), QStringLiteral("Ctrl+Shift+D"), Glyph::Debug);
+    debugPanelAction_->setToolTip(tr("Run & Debug"));
+    auto *extensionsAction = railAction(tr("Extensions"), QStringLiteral("Ctrl+Shift+X"), Glyph::Extensions);
     explorerAction->setChecked(true);
-    explorerAction->setIcon(Chrome::icon(Glyph::Files));
+    debugAction_ = makeAction(tr("Start Debugging"), QKeySequence(Qt::Key_F6), [this] {
+        debugPanelAction_->setChecked(true);
+        runWorkspace(true);
+    });
+    debugAction_->setIcon(Chrome::icon(Glyph::Debug, QColor("#a5d0a9")));
+    breakpointAction_ = makeAction(tr("Toggle Breakpoint"), QKeySequence(Qt::Key_F9), &MainWindow::toggleBreakpoint);
+    auto debugStep = [&](const QString &name, const QKeySequence &key, BuildRunner::DebugCommand command) {
+        auto *action = makeAction(name, key, [this, command] { runner_.debugCommand(command); });
+        action->setEnabled(false);
+        debugStepActions_.append(action);
+        return action;
+    };
+    auto *continueAction = debugStep(tr("Continue"), QKeySequence(Qt::Key_F8), BuildRunner::DebugCommand::Continue);
+    auto *stepOver = debugStep(tr("Step Over"), QKeySequence(Qt::Key_F10), BuildRunner::DebugCommand::Next);
+    auto *stepIn = debugStep(tr("Step Into"), QKeySequence(Qt::Key_F11), BuildRunner::DebugCommand::StepIn);
+    auto *stepOut = debugStep(tr("Step Out"), QKeySequence(QStringLiteral("Shift+F11")), BuildRunner::DebugCommand::StepOut);
+    auto *callStack = debugStep(tr("Show Call Stack"), {}, BuildRunner::DebugCommand::Backtrace);
     auto *menus = new QMenuBar;
     menus->setObjectName(QStringLiteral("workspaceMenus"));
     menus->setNativeMenuBar(false);
@@ -262,7 +297,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     addEditorAction(selectionMenu, tr("Clear Selection"), {}, &MainWindow::clearSelection);
 
     auto *viewMenu = menus->addMenu(tr("&View"));
-    viewMenu->addActions({codeAction, explorerAction, outputAction_, panelAction});
+    viewMenu->addActions({codeAction, explorerAction, searchAction, gitAction, debugPanelAction_, extensionsAction});
+    viewMenu->addActions({outputAction_, panelAction});
     viewMenu->addSeparator();
     lineNumbersAction_ = makeAction(tr("Show Line Numbers"), {}, [this](bool checked) {
         setEditorAppearance(editorFontSize_, checked);
@@ -292,11 +328,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     auto *runMenu = menus->addMenu(tr("&Run"));
     runMenu->addActions({runAction_, runFileAction_, stopAction_});
+    runMenu->addSeparator();
+    runMenu->addActions({debugAction_, breakpointAction_, continueAction, stepOver, stepIn, stepOut, callStack});
     headerLayout->addWidget(menus, 0, Qt::AlignVCenter);
     headerLayout->addStretch();
-    headerLayout->addWidget(iconButton(openFolderAction_));
-    headerLayout->addWidget(iconButton(saveAction_));
-    headerLayout->addWidget(iconButton(stopAction_));
     headerLayout->addWidget(iconButton(runAction_, "runButton"));
     headerLayout->addWidget(iconButton(panelAction));
     layout->addWidget(header);
@@ -312,11 +347,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *railLayout = new QVBoxLayout(rail);
     railLayout->setContentsMargins(7, 7, 7, 7);
     railLayout->setSpacing(5);
-    railLayout->addWidget(iconButton(explorerAction, "railButton"));
-    railLayout->addWidget(iconButton(openFileAction_, "railButton"));
-    railLayout->addWidget(iconButton(newProjectAction_, "railButton"));
-    railLayout->addWidget(iconButton(outputAction_, "railButton"));
-    railLayout->addWidget(iconButton(panelAction, "railButton"));
+    const QList<QAction *> activities{explorerAction, searchAction, gitAction, debugPanelAction_, extensionsAction};
+    for (int i = 0; i < activities.size(); ++i) {
+        auto *button = iconButton(activities.at(i), "railButton");
+        button->setProperty("activityIndex", i);
+        button->setIconSize(QSize(21, 21));
+        railLayout->addWidget(button);
+    }
     railLayout->addStretch();
     railLayout->addWidget(iconButton(helpAction, "railButton"));
     auto *settingsButton = iconButton(settingsAction, "railButton");
@@ -333,7 +370,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *sidebarLayout = new QVBoxLayout(sidebar);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
     sidebarLayout->setSpacing(0);
-    connect(explorerAction, &QAction::toggled, sidebar, &QWidget::setVisible);
     auto *explorerHead = new QWidget;
     explorerHead->setObjectName(QStringLiteral("explorerHeader"));
     explorerHead->setFixedHeight(39);
@@ -399,7 +435,71 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     openedLayout->addWidget(tree_, 1);
     projectStack_->addWidget(opened);
-    workspace->addWidget(sidebar);
+    auto *activityStack = new QStackedWidget;
+    activityStack->setObjectName(QStringLiteral("activityStack"));
+    activityStack->setMinimumWidth(190);
+    activityStack->addWidget(sidebar);
+    searchView_ = new SearchView;
+    activityStack->addWidget(searchView_);
+    gitView_ = new GitView;
+    activityStack->addWidget(gitView_);
+
+    auto *debugPage = new QWidget;
+    debugPage->setObjectName(QStringLiteral("activityView"));
+    auto *debugLayout = new QVBoxLayout(debugPage);
+    debugLayout->setContentsMargins(9, 12, 9, 10);
+    debugLayout->setSpacing(7);
+    debugLayout->addWidget(label(tr("Run & Debug"), "panelHeading"));
+    debugStatus_ = label(tr("Start a GDB session with F6. Bond pauses at main and at your breakpoints."), "muted");
+    debugStatus_->setWordWrap(true);
+    debugLayout->addWidget(debugStatus_);
+    debugLayout->addWidget(toolButton(debugAction_, "sidebarAction", Qt::ToolButtonTextBesideIcon));
+    debugLayout->addWidget(toolButton(stopAction_, "sidebarAction", Qt::ToolButtonTextBesideIcon));
+    auto *steps = new QGridLayout;
+    steps->setContentsMargins(0, 0, 0, 0);
+    steps->setSpacing(3);
+    steps->addWidget(toolButton(continueAction, "quietButton"), 0, 0);
+    steps->addWidget(toolButton(stepOver, "quietButton"), 0, 1);
+    steps->addWidget(toolButton(stepIn, "quietButton"), 1, 0);
+    steps->addWidget(toolButton(stepOut, "quietButton"), 1, 1);
+    debugLayout->addLayout(steps);
+    debugLayout->addWidget(toolButton(callStack));
+    debugLayout->addSpacing(8);
+    debugLayout->addWidget(label(tr("BREAKPOINTS"), "sectionCaption"));
+    debugLayout->addWidget(toolButton(breakpointAction_));
+    debugBreakpoints_ = new QListWidget;
+    debugBreakpoints_->setAccessibleName(tr("Breakpoints"));
+    debugLayout->addWidget(debugBreakpoints_, 1);
+    activityStack->addWidget(debugPage);
+
+    auto *extensions = new ExtensionsView;
+    activityStack->addWidget(extensions);
+    connect(searchView_, &SearchView::resultActivated, this, [this](const QString &path, int line, int column) {
+        if (auto *editor = openPath(path)) editor->goTo(line, column);
+    });
+    connect(gitView_, &GitView::diffReady, this, &MainWindow::showGitDiff);
+    connect(debugBreakpoints_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
+        if (auto *editor = openPath(item->data(Qt::UserRole).toString())) editor->goTo(item->data(Qt::UserRole + 1).toInt(), 1);
+    });
+    connect(extensions, &ExtensionsView::insertRequested, this, [this](const QString &text) {
+        auto *editor = activeEditor();
+        if (!editor) editor = addEditor({});
+        editor->insertPlainText(text);
+        editor->setFocus();
+    });
+    for (int i = 0; i < activities.size(); ++i) {
+        connect(activities.at(i), &QAction::toggled, this, [this, i, activityStack](bool checked) {
+            if (checked) {
+                activityStack->setCurrentIndex(i);
+                activityStack->show();
+                if (i == 1) searchView_->findChild<QLineEdit *>(QStringLiteral("projectSearchQuery"))->setFocus();
+                if (i == 2) gitView_->refresh();
+            } else if (activityStack->currentIndex() == i) {
+                activityStack->hide();
+            }
+        });
+    }
+    workspace->addWidget(activityStack);
 
     auto *right = new QSplitter(Qt::Vertical);
     right->setChildrenCollapsible(false);
@@ -534,11 +634,23 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         case BuildRunner::State::Configuring: statusMessage_->setText(tr("Configuring CMake…")); break;
         case BuildRunner::State::ChoosingTarget: statusMessage_->setText(tr("Choosing a CMake target…")); break;
         case BuildRunner::State::Building: statusMessage_->setText(tr("Building…")); break;
-        case BuildRunner::State::Running: statusMessage_->setText(tr("Running…")); inputClosed_ = false; break;
+        case BuildRunner::State::Running:
+            statusMessage_->setText(runner_.debugging() ? tr("Debugging…") : tr("Running…"));
+            if (runner_.debugging()) debugStatus_->setText(tr("Debugger running."));
+            inputClosed_ = false;
+            break;
         case BuildRunner::State::Stopping: statusMessage_->setText(tr("Stopping…")); break;
         case BuildRunner::State::Idle: break;
         }
         refreshUi();
+    });
+    connect(&runner_, &BuildRunner::debugPauseChanged, this, [this](bool paused) {
+        for (auto *action : debugStepActions_) action->setEnabled(paused);
+        if (runner_.debugging()) debugStatus_->setText(paused ? tr("Paused. Local variables appear in Output.") : tr("Debugger running."));
+    });
+    connect(&runner_, &BuildRunner::debugLocation, this, [this](const QString &path, int line) {
+        const auto file = QDir(runDirectory_).absoluteFilePath(path);
+        if (QFileInfo(file).isFile()) if (auto *editor = openPath(file)) editor->goTo(line, 1);
     });
     connect(&runner_, &BuildRunner::projectTargetsAvailable, this, [this](const QStringList &targets) {
         bool ok = false;
@@ -548,6 +660,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(&runner_, &BuildRunner::completed, this, [this](bool success, const QString &summary) {
         statusMessage_->setText(summary);
         workspacePanel_->buildFinished(success, summary);
+        if (debugRunRequested_) {
+            debugStatus_->setText(summary);
+            debugRunRequested_ = false;
+        }
         output_->appendOutput(QStringLiteral("\n") + summary + QStringLiteral("\n"),
                               QColor(success ? QStringLiteral("#a6cba7") : QStringLiteral("#e2a29a")));
     });
@@ -567,6 +683,7 @@ Editor *MainWindow::addEditor(const QString &path, const QString &text) {
     editor->setAppearance(editorFontSize_, showLineNumbers_);
     editor->setPlainText(text);
     editor->document()->setModified(false);
+    editor->setBreakpoints(breakpoints_.value(path));
     const int index = tabs_->addTab(editor, fileIcon(path), {});
     auto *close = new QToolButton;
     close->setObjectName(QStringLiteral("tabClose"));
@@ -656,6 +773,8 @@ bool MainWindow::hasCMakeProject() const {
 
 void MainWindow::setProjectFolder(const QString &path) {
     projectPath_ = absolutePath(path);
+    searchView_->setRoot(projectPath_);
+    gitView_->setRoot(projectPath_);
     const auto name = QDir(projectPath_).dirName();
     projectLabel_->setText(name.isEmpty() ? QDir::toNativeSeparators(projectPath_) : name);
     projectLabel_->setToolTip(QDir::toNativeSeparators(projectPath_));
@@ -696,6 +815,7 @@ bool MainWindow::save(Editor *editor, bool choosePath) {
         return false;
     }
     editor->setPath(path);
+    editor->setBreakpoints(breakpoints_.value(path));
     editor->document()->setModified(false);
     refreshTab(editor);
     statusMessage_->setText(tr("Saved %1").arg(QFileInfo(path).fileName()));
@@ -732,13 +852,15 @@ void MainWindow::refreshUi() {
     runAction_->setToolTip(project ? tr("Run Project") : tr("Run File"));
     runAction_->setEnabled((project || canRunFile) && idle);
     runFileAction_->setEnabled(canRunFile && idle);
+    debugAction_->setEnabled((project || canRunFile) && idle);
+    breakpointAction_->setEnabled(editor && !editor->path().isEmpty());
     stopAction_->setEnabled(state == BuildRunner::State::Configuring || state == BuildRunner::State::ChoosingTarget ||
                             state == BuildRunner::State::Building || state == BuildRunner::State::Running);
     for (auto *action : editorActions_) action->setEnabled(editor != nullptr);
     saveAction_->setEnabled(editor);
     saveAsAction_->setEnabled(editor);
     closeAction_->setEnabled(editor);
-    const bool canSend = state == BuildRunner::State::Running && !inputClosed_;
+    const bool canSend = state == BuildRunner::State::Running && !runner_.debugging() && !inputClosed_;
     input_->setEnabled(canSend);
     eofButton_->setEnabled(canSend);
     if (editor) {
@@ -950,10 +1072,10 @@ void MainWindow::clearRunOutput(bool isProject) {
     workspacePanel_->buildStarted(isProject);
 }
 
-void MainWindow::runWorkspace() {
+void MainWindow::runWorkspace(bool debug) {
     if (runner_.state() != BuildRunner::State::Idle) return;
     if (!hasCMakeProject()) {
-        runActiveFile();
+        runActiveFile(debug);
         return;
     }
     const QDir project(projectPath_);
@@ -966,10 +1088,12 @@ void MainWindow::runWorkspace() {
     runDirectory_ = projectPath_;
     runBuildDirectory_ = CMakeProject::buildDirectory(projectPath_);
     clearRunOutput(true);
-    runner_.startProject(projectPath_);
+    debugRunRequested_ = debug;
+    if (debug) debugStatus_->setText(tr("Building for debugging…"));
+    runner_.startProject(projectPath_, debug, breakpoints_);
 }
 
-void MainWindow::runActiveFile() {
+void MainWindow::runActiveFile(bool debug) {
     auto *editor = activeEditor();
     if (!editor || runner_.state() != BuildRunner::State::Idle) return;
     if ((editor->path().isEmpty() || editor->document()->isModified()) && !save(editor)) return;
@@ -980,7 +1104,52 @@ void MainWindow::runActiveFile() {
     runDirectory_ = QFileInfo(editor->path()).absolutePath();
     runBuildDirectory_.clear();
     clearRunOutput(false);
-    runner_.start(editor->path());
+    debugRunRequested_ = debug;
+    if (debug) debugStatus_->setText(tr("Building for debugging…"));
+    runner_.start(editor->path(), debug, breakpoints_);
+}
+
+void MainWindow::toggleBreakpoint() {
+    auto *editor = activeEditor();
+    if (!editor || editor->path().isEmpty()) return;
+    const auto path = editor->path();
+    const int line = editor->textCursor().blockNumber() + 1;
+    auto &lines = breakpoints_[path];
+    if (!lines.remove(line)) lines.insert(line);
+    if (lines.isEmpty()) breakpoints_.remove(path);
+    editor->setBreakpoints(breakpoints_.value(path));
+    updateBreakpoints();
+    if (runner_.debugging()) statusMessage_->setText(tr("Breakpoint change applies to the next debug session."));
+}
+
+void MainWindow::updateBreakpoints() {
+    debugBreakpoints_->clear();
+    for (auto it = breakpoints_.cbegin(); it != breakpoints_.cend(); ++it) {
+        auto lines = it.value().values();
+        std::sort(lines.begin(), lines.end());
+        for (int line : lines) {
+            auto *item = new QListWidgetItem(QStringLiteral("%1:%2").arg(QFileInfo(it.key()).fileName()).arg(line), debugBreakpoints_);
+            item->setToolTip(QDir::toNativeSeparators(it.key()));
+            item->setData(Qt::UserRole, it.key());
+            item->setData(Qt::UserRole + 1, line);
+        }
+    }
+}
+
+void MainWindow::showGitDiff(const QString &text) {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Git Diff"));
+    dialog.resize(780, 520);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *diff = new QPlainTextEdit(text);
+    diff->setReadOnly(true);
+    diff->setLineWrapMode(QPlainTextEdit::NoWrap);
+    diff->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    layout->addWidget(diff);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.exec();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {

@@ -13,10 +13,18 @@ Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Bond can build 
 
 ## Workspace layout
 
-- The left activity rail toggles the Project explorer and exposes shortcuts for files, projects, Output, and Help.
+- The left activity rail has **Explorer**, **Search**, **Source Control**, **Run & Debug**, and **Extensions**, with **Help** and **Settings** at the bottom.
 - **File**, **Edit**, **Selection**, **View**, **Go**, and **Run** expose the workspace commands, including Find, Replace All, and Go to Line. Running code opens Output automatically.
-- Hover over a toolbar or rail icon for its name and shortcut. The bottom-left **Settings** gear lets you save your editor font size and line number preference.
+- Hover over a toolbar or rail icon for its name and shortcut. In **Settings**, change the editor font size and line numbers. The UI uses the bundled **Google Sans** font; the code editor and console remain monospace.
 - The right **Workspace** panel shows a project checklist and recent build activity. Its command box runs local shortcuts, not AI chat. Type `help` for commands such as `run`, `run file`, `output`, and `clear`. The toolbar panel icon (or **Ctrl+Shift+B**) toggles it.
+
+## Activity panels
+
+- **Explorer:** open and browse a project folder.
+- **Search:** search saved UTF-8 text across the opened folder, optionally match case, and double-click a result to jump to its line. Hidden and common build folders are skipped; large searches are capped.
+- **Source Control:** if `git` is on `PATH`, browse changes, view diffs, stage/unstage files, and commit staged changes in the local repository. This panel does not push or pull.
+- **Run & Debug:** with `gdb` on `PATH` (**or** `BOND_GDB` set to its executable), use **F9** to toggle a breakpoint on a saved file and **F6** to start GDB. Bond pauses at `main`, supports continue and stepping, and shows locals and the call stack in Output. Edited breakpoints apply to the next debug session. The debugger is intended for non-interactive programs; use normal **F5** to send program input.
+- **Extensions:** insert snippets from the built-in pack or import, enable, disable, and remove local Bond JSON snippet packs. Try [the example pack](examples/cpp-snippet-pack.json). Bond does not install VS Code extensions or connect to its Marketplace.
 
 ## Build and launch
 
@@ -43,7 +51,11 @@ cmake --build build
 ./build/Bond.exe
 ```
 
-Launch from that shell so Bond can find both MinGW's `g++` and the Qt DLLs.
+Launch from that shell so Bond can find both MinGW's `g++` and the Qt DLLs. For Source Control and Run & Debug, optionally install these tools there:
+
+```sh
+pacman -S --needed git mingw-w64-ucrt-x86_64-gdb
+```
 
 ### macOS (Homebrew)
 
@@ -72,7 +84,7 @@ Single-file mode runs the executable in the source file's directory and removes 
 2. Press **F5** (**Run Project**). Bond saves modified project files, configures a Debug build with Ninja, and runs the executable. If the project has several executable targets, pick one when prompted.
 3. The starter project prints `Hello from a Bond CMake project!` in the **Output** panel.
 
-To build an existing project, use **Open Folder** and pick the folder containing the top-level `CMakeLists.txt`. Bond stores reusable build files in `.bond-build/` and runs the executable from the project root. If you move the project or change toolchains, remove `.bond-build/` in the project before trying again. This version uses its own Debug configuration; CMake presets, custom build settings, autocomplete, and debugging are not yet supported.
+To build an existing project, use **Open Folder** and pick the folder containing the top-level `CMakeLists.txt`. Bond stores reusable build files in `.bond-build/` and runs the executable from the project root. If you move the project or change toolchains, remove `.bond-build/` in the project before trying again. This version uses its own Debug configuration; CMake presets, custom build settings, and semantic autocomplete are not yet supported.
 
 Only build and run projects you trust: CMake scripts and programs execute with your normal user permissions. The Output panel supports line-based input, not full-screen terminal apps.
 
@@ -82,4 +94,8 @@ Only build and run projects you trust: CMake scripts and programs execute with y
 ctest --test-dir build --output-on-failure
 ```
 
-Tests cover UI startup, single-file compilation and run control, and CMake project creation, configuration, target selection, and execution. Toolchain-dependent tests skip if the required tools are unavailable.
+Tests cover UI startup and navigation, single-file compilation, CMake projects, search, Git staging and diffs, snippets, and the debugger protocol. The native GDB test skips if the tool is not installed.
+
+## Font license
+
+Google Sans is distributed under the SIL Open Font License 1.1. See [the included license](assets/google-sans-OFL.txt) and the [upstream font project](https://github.com/googlefonts/googlesans).

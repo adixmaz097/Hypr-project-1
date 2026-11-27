@@ -21,6 +21,7 @@ add_executable(Bond WIN32 MACOSX_BUNDLE
     src/mainwindow.cpp src/mainwindow.h
     src/editor.cpp src/editor.h
     src/workspacechrome.cpp src/workspacechrome.h
+    src/activityviews.cpp src/activityviews.h
     assets/bond.qrc
 )
 if(WIN32)
@@ -46,6 +47,16 @@ if(BUILD_TESTING)
     target_link_libraries(bond_cmakeproject_test PRIVATE bond_runner)
     add_test(NAME bond.cmake_project COMMAND bond_cmakeproject_test)
     set_tests_properties(bond.cmake_project PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+    add_executable(bond_debugger_test tests/debugger_test.cpp)
+    target_link_libraries(bond_debugger_test PRIVATE bond_runner)
+    add_test(NAME bond.debugger_protocol COMMAND bond_debugger_test)
+    add_test(NAME bond.debugger_native COMMAND bond_debugger_test --native-gdb)
+    set_tests_properties(bond.debugger_protocol bond.debugger_native PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+    add_executable(bond_activities_test tests/activityviews_test.cpp src/activityviews.cpp src/activityviews.h)
+    target_include_directories(bond_activities_test PRIVATE src)
+    target_link_libraries(bond_activities_test PRIVATE Qt6::Widgets)
+    add_test(NAME bond.activities COMMAND bond_activities_test)
+    set_tests_properties(bond.activities PROPERTIES TIMEOUT 22 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME bond.ui_smoke COMMAND Bond --smoke-test)
     set_tests_properties(bond.ui_smoke PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
