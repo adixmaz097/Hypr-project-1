@@ -1,6 +1,6 @@
 # Bond IDE
 
-Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Version 0.2 can build and run **multi-file CMake projects** as well as individual C++ files.
+Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Bond can build and run **multi-file CMake projects** as well as individual C++ files.
 
 ## What it does
 
@@ -10,6 +10,12 @@ Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Version 0.2 can
 - Build and run a single `.cpp`, `.cc`, `.cxx`, or `.c++` file with `g++` or `clang++`.
 - View compiler diagnostics and program output. Double-click a diagnostic to jump to its file and line.
 - Send stdin one line at a time, send EOF, or stop the current build/process with **Shift+F5**.
+
+## Workspace layout
+
+- The left activity rail toggles the Project explorer and exposes shortcuts for files, projects, Output, and Help.
+- Use **Code** for the editor and **Output** for the build console. Running code opens Output automatically. Click **Config** for file and run actions.
+- The right **Workspace** panel shows a project checklist and recent build activity. Its command box runs local shortcuts, not AI chat. Type `help` for commands such as `run`, `run file`, `output`, and `clear`. The toolbar panel icon (or **Ctrl+Shift+B**) toggles it.
 
 ## Build and launch
 

@@ -19,6 +19,7 @@ add_executable(Bond WIN32 MACOSX_BUNDLE
     src/main.cpp
     src/mainwindow.cpp src/mainwindow.h
     src/editor.cpp src/editor.h
+    src/workspacechrome.cpp src/workspacechrome.h
 )
 target_link_libraries(Bond PRIVATE Qt6::Widgets bond_runner)
 set_target_properties(Bond PROPERTIES

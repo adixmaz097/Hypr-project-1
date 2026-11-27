@@ -65,11 +65,11 @@ protected:
         }
     }
 private:
-    const QTextCharFormat comment_ = syntaxColor("#8792a8");
-    const QTextCharFormat string_ = syntaxColor("#a7dfad");
-    const QTextCharFormat directive_ = syntaxColor("#76d9fb");
-    const QTextCharFormat number_ = syntaxColor("#ffc494");
-    const QTextCharFormat keyword_ = syntaxColor("#c7a8ff");
+    const QTextCharFormat comment_ = syntaxColor("#95918a");
+    const QTextCharFormat string_ = syntaxColor("#d5bb99");
+    const QTextCharFormat directive_ = syntaxColor("#a6b5a9");
+    const QTextCharFormat number_ = syntaxColor("#d6a587");
+    const QTextCharFormat keyword_ = syntaxColor("#c7a0d0");
     const QRegularExpression tokens_{QStringLiteral(
         R"rx(//.*|/\*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#\s*[A-Za-z_]\w*|\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b(?:alignas|auto|bool|break|case|catch|char|class|const|constexpr|continue|default|delete|do|double|else|enum|explicit|false|float|for|friend|if|inline|int|long|namespace|new|noexcept|nullptr|operator|private|protected|public|return|short|signed|sizeof|static|struct|switch|template|this|throw|true|try|typedef|typename|union|unsigned|using|virtual|void|volatile|while)\b)rx")};
 };
@@ -77,7 +77,9 @@ private:
 
 Editor::Editor(QWidget *parent) : QPlainTextEdit(parent), gutter_(new Gutter(this)) {
     setObjectName(QStringLiteral("editor"));
-    setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    codeFont.setPixelSize(13);
+    setFont(codeFont);
     setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
     setLineWrapMode(QPlainTextEdit::NoWrap);
     setFrameStyle(QFrame::NoFrame);
@@ -121,16 +123,46 @@ void Editor::resizeEvent(QResizeEvent *event) {
     updateGutterWidth();
 }
 
+void Editor::paintEvent(QPaintEvent *event) {
+    QPlainTextEdit::paintEvent(event);
+    if (!highlighter_) return;
+    QPainter p(viewport());
+    p.setClipRegion(event->region());
+    p.setPen(QColor(184, 171, 177, 30));
+    const auto origin = contentOffset();
+    const auto unit = tabStopDistance();
+    const auto left = origin.x() + document()->documentMargin();
+    // Only draw in the leading whitespace; stop at the visible editor bounds.
+    for (auto block = firstVisibleBlock(); block.isValid(); block = block.next()) {
+        const auto geometry = blockBoundingGeometry(block).translated(origin);
+        if (geometry.top() > event->rect().bottom()) break;
+        if (!block.isVisible() || geometry.bottom() < event->rect().top()) continue;
+        const auto line = block.text();
+        int columns = 0;
+        for (const auto character : line) {
+            if (character == u' ') ++columns;
+            else if (character == u'\t') columns += 4 - columns % 4;
+            else break;
+        }
+        const int firstVisible = qMax(0, int((event->rect().left() - left) / unit));
+        for (int level = firstVisible; level < columns / 4; ++level) {
+            const auto x = left + unit * level + 1;
+            if (x > event->rect().right()) break;
+            p.drawLine(QPointF(x, geometry.top()), QPointF(x, geometry.bottom()));
+        }
+    }
+}
+
 void Editor::drawGutter(QPaintEvent *event) {
     QPainter painter(gutter_);
-    painter.fillRect(event->rect(), QColor(QStringLiteral("#101621")));
+    painter.fillRect(event->rect(), QColor(QStringLiteral("#111111")));
     painter.setFont(font());
     const auto active = textCursor().blockNumber();
     for (auto block = firstVisibleBlock(); block.isValid(); block = block.next()) {
         const int top = qRound(blockBoundingGeometry(block).top() + contentOffset().y());
         if (top > event->rect().bottom()) break;
         if (block.isVisible() && top + blockBoundingRect(block).height() >= event->rect().top()) {
-            painter.setPen(QColor(block.blockNumber() == active ? QStringLiteral("#a4b5cc") : QStringLiteral("#74849d")));
+            painter.setPen(QColor(block.blockNumber() == active ? QStringLiteral("#b5abae") : QStringLiteral("#807b75")));
             painter.drawText(0, top, gutter_->width() - 9, fontMetrics().height(),
                              Qt::AlignRight, QString::number(block.blockNumber() + 1));
         }
@@ -139,7 +171,7 @@ void Editor::drawGutter(QPaintEvent *event) {
 
 void Editor::highlightCurrentLine() {
     QTextEdit::ExtraSelection selection;
-    selection.format.setBackground(QColor(QStringLiteral("#182234")));
+    selection.format.setBackground(QColor(QStringLiteral("#1b191b")));
     selection.format.setProperty(QTextFormat::FullWidthSelection, true);
     selection.cursor = textCursor();
     selection.cursor.clearSelection();
@@ -179,7 +211,9 @@ void Editor::keyPressEvent(QKeyEvent *event) {
 
 OutputPane::OutputPane(QWidget *parent) : QPlainTextEdit(parent) {
     setObjectName(QStringLiteral("output"));
-    setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    codeFont.setPixelSize(13);
+    setFont(codeFont);
     setReadOnly(true);
     setFrameStyle(QFrame::NoFrame);
     setLineWrapMode(QPlainTextEdit::NoWrap);

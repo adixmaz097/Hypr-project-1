@@ -13,6 +13,7 @@ class QPushButton;
 class QStackedWidget;
 class QTabWidget;
 class QTreeView;
+class WorkspacePanel;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -37,7 +38,8 @@ private:
     void refreshUi();
     void runWorkspace();
     void runActiveFile();
-    void clearRunOutput();
+    void clearRunOutput(bool isProject);
+    void handleWorkspaceCommand(const QString &command);
 
     QTabWidget *tabs_;
     QFileSystemModel *fileModel_;
@@ -47,9 +49,15 @@ private:
     QLineEdit *input_;
     QPushButton *eofButton_;
     QLabel *projectLabel_;
+    QLabel *openEditorLabel_;
     QLabel *statusMessage_;
     QLabel *cursorLabel_;
     QLabel *languageLabel_;
+    QAction *openFileAction_;
+    QAction *openFolderAction_;
+    QAction *newProjectAction_;
+    QAction *outputAction_;
+    WorkspacePanel *workspacePanel_;
     QAction *saveAction_;
     QAction *saveAsAction_;
     QAction *runAction_;
