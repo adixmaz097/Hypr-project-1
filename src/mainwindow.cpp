@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "editor.h"
+#include "cmakeproject.h"
 
 #include <QAction>
 #include <QCloseEvent>
@@ -8,7 +9,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemModel>
-#include <QHeaderView>
+#include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -93,6 +94,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         return action;
     };
     auto *newAction = makeAction(tr("New File"), QKeySequence::New, [this] { addEditor({}); });
+    auto *newProjectAction = makeAction(tr("New C++ Project…"), {}, &MainWindow::newProject);
     auto *openAction = makeAction(tr("Open File…"), QKeySequence::Open, &MainWindow::openFile);
     auto *folderAction = makeAction(tr("Open Folder…"), QKeySequence(QStringLiteral("Ctrl+Shift+O")), &MainWindow::openFolder);
     saveAction_ = makeAction(tr("Save"), QKeySequence::Save, [this] { save(activeEditor()); });
@@ -100,14 +102,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     closeAction_ = makeAction(tr("Close Tab"), QKeySequence::Close, [this] {
         if (tabs_->currentIndex() >= 0) emit tabs_->tabCloseRequested(tabs_->currentIndex());
     });
-    runAction_ = makeAction(tr("Run"), QKeySequence(Qt::Key_F5), &MainWindow::runActiveFile);
+    runAction_ = makeAction(tr("Run File"), QKeySequence(Qt::Key_F5), &MainWindow::runWorkspace);
+    runFileAction_ = makeAction(tr("Run Current File"), QKeySequence(QStringLiteral("Ctrl+F5")), &MainWindow::runActiveFile);
     stopAction_ = makeAction(tr("Stop"), QKeySequence(QStringLiteral("Shift+F5")), [this] { runner_.stop(); });
     auto *fileMenu = menuBar()->addMenu(tr("&File"));
-    fileMenu->addActions({newAction, openAction, folderAction});
+    fileMenu->addActions({newAction, newProjectAction, openAction, folderAction});
     fileMenu->addSeparator();
     fileMenu->addActions({saveAction_, saveAsAction_, closeAction_});
     auto *runMenu = menuBar()->addMenu(tr("&Run"));
-    runMenu->addActions({runAction_, stopAction_});
+    runMenu->addActions({runAction_, runFileAction_, stopAction_});
 
     auto *central = new QWidget;
     auto *layout = new QVBoxLayout(central);
@@ -126,7 +129,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     headerLayout->addWidget(label(QStringLiteral("Bond"), "brand"));
     headerLayout->addWidget(label(tr("C++ WORKSPACE"), "eyebrow"));
     headerLayout->addStretch();
-    headerLayout->addWidget(toolButton(newAction));
+    headerLayout->addWidget(toolButton(newProjectAction));
     headerLayout->addWidget(toolButton(folderAction));
     headerLayout->addWidget(toolButton(saveAction_));
     headerLayout->addSpacing(8);
@@ -158,6 +161,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     emptyHint->setWordWrap(true);
     emptyLayout->addWidget(emptyHint);
     emptyLayout->addWidget(toolButton(folderAction), 0, Qt::AlignLeft);
+    emptyLayout->addWidget(toolButton(newProjectAction), 0, Qt::AlignLeft);
     emptyLayout->addStretch();
     projectStack_->addWidget(empty);
 
@@ -279,7 +283,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     connect(output_, &OutputPane::diagnosticActivated, this, [this](const QString &path, int line, int column) {
         if (runDirectory_.isEmpty()) return;
-        const auto resolved = QDir(runDirectory_).absoluteFilePath(path);
+        auto resolved = QDir(runDirectory_).absoluteFilePath(path);
+        if (QDir::isRelativePath(path) && !runBuildDirectory_.isEmpty() && !QFileInfo(resolved).isFile())
+            resolved = QDir(runBuildDirectory_).absoluteFilePath(path);
         if (QFileInfo(resolved).isFile())
             if (auto *editor = openPath(resolved)) editor->goTo(line, column);
     });
@@ -290,6 +296,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     connect(&runner_, &BuildRunner::stateChanged, this, [this](BuildRunner::State state) {
         switch (state) {
+        case BuildRunner::State::Configuring: statusMessage_->setText(tr("Configuring CMake…")); break;
+        case BuildRunner::State::ChoosingTarget: statusMessage_->setText(tr("Choosing a CMake target…")); break;
         case BuildRunner::State::Building: statusMessage_->setText(tr("Building…")); break;
         case BuildRunner::State::Running: statusMessage_->setText(tr("Running…")); inputClosed_ = false; break;
         case BuildRunner::State::Stopping: statusMessage_->setText(tr("Stopping…")); break;
@@ -297,13 +305,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         }
         refreshUi();
     });
+    connect(&runner_, &BuildRunner::projectTargetsAvailable, this, [this](const QStringList &targets) {
+        bool ok = false;
+        const auto target = QInputDialog::getItem(this, tr("Run CMake Target"), tr("Executable target:"), targets, 0, false, &ok);
+        runner_.selectProjectTarget(ok ? target : QString());
+    });
     connect(&runner_, &BuildRunner::completed, this, [this](bool success, const QString &summary) {
         statusMessage_->setText(summary);
         output_->appendOutput(QStringLiteral("\n") + summary + QStringLiteral("\n"),
                               QColor(success ? QStringLiteral("#77dfb6") : QStringLiteral("#ffaaa4")));
     });
 
-    output_->appendOutput(tr("Ready. Save a C++ file, then press F5 to build and run it.\n"), QColor(QStringLiteral("#8e9db3")));
+    output_->appendOutput(tr("Ready. Open a CMake project or save a C++ file, then press F5 to build and run.\n"), QColor(QStringLiteral("#8e9db3")));
     addEditor({}, starter);
 }
 
@@ -364,15 +377,42 @@ Editor *MainWindow::openPath(const QString &path) {
     return editor;
 }
 
+void MainWindow::newProject() {
+    bool accepted = false;
+    const auto name = QInputDialog::getText(this, tr("New C++ Project"), tr("Project name:"),
+                                            QLineEdit::Normal, QStringLiteral("HelloBond"), &accepted).trimmed();
+    if (!accepted) return;
+    const auto parent = QFileDialog::getExistingDirectory(this, tr("Choose Parent Folder"),
+        projectPath_.isEmpty() ? QDir::homePath() : QFileInfo(projectPath_).absolutePath());
+    if (parent.isEmpty()) return;
+    QString error;
+    const auto project = CMakeProject::create(parent, name, error);
+    if (project.isEmpty()) {
+        QMessageBox::warning(this, tr("Could not create project"), error);
+        return;
+    }
+    setProjectFolder(project);
+    openPath(QDir(project).filePath(QStringLiteral("main.cpp")));
+    statusMessage_->setText(tr("Project created. Press F5 to build and run."));
+}
+
 void MainWindow::openFolder() {
     const auto folder = QFileDialog::getExistingDirectory(this, tr("Open Project Folder"), projectPath_.isEmpty() ? QDir::homePath() : projectPath_);
-    if (folder.isEmpty()) return;
-    projectPath_ = absolutePath(folder);
+    if (!folder.isEmpty()) setProjectFolder(folder);
+}
+
+bool MainWindow::hasCMakeProject() const {
+    return !projectPath_.isEmpty() && QFileInfo(QDir(projectPath_).filePath(QStringLiteral("CMakeLists.txt"))).isFile();
+}
+
+void MainWindow::setProjectFolder(const QString &path) {
+    projectPath_ = absolutePath(path);
     const auto name = QDir(projectPath_).dirName();
     projectLabel_->setText(name.isEmpty() ? QDir::toNativeSeparators(projectPath_) : name);
     projectLabel_->setToolTip(QDir::toNativeSeparators(projectPath_));
     tree_->setRootIndex(fileModel_->setRootPath(projectPath_));
     projectStack_->setCurrentIndex(1);
+    refreshUi();
 }
 
 void MainWindow::openFile() {
@@ -435,8 +475,15 @@ void MainWindow::refreshUi() {
     const auto state = runner_.state();
     const auto *editor = activeEditor();
     const bool canRunFile = editor && (editor->path().isEmpty() || isCppSource(editor->path()));
-    runAction_->setEnabled(canRunFile && state == BuildRunner::State::Idle);
-    stopAction_->setEnabled(state == BuildRunner::State::Building || state == BuildRunner::State::Running);
+    const bool project = hasCMakeProject();
+    const bool idle = state == BuildRunner::State::Idle;
+    runAction_->setText(project ? tr("Run Project") : tr("Run File"));
+    runAction_->setToolTip(project ? tr("Save project files, build a CMake target, and run it (F5)") :
+                                    tr("Build and run the current C++ file (F5)"));
+    runAction_->setEnabled((project || canRunFile) && idle);
+    runFileAction_->setEnabled(canRunFile && idle);
+    stopAction_->setEnabled(state == BuildRunner::State::Configuring || state == BuildRunner::State::ChoosingTarget ||
+                            state == BuildRunner::State::Building || state == BuildRunner::State::Running);
     saveAction_->setEnabled(editor);
     saveAsAction_->setEnabled(editor);
     closeAction_->setEnabled(editor);
@@ -459,6 +506,30 @@ void MainWindow::refreshUi() {
     }
 }
 
+void MainWindow::clearRunOutput() {
+    output_->clear();
+    input_->clear();
+}
+
+void MainWindow::runWorkspace() {
+    if (runner_.state() != BuildRunner::State::Idle) return;
+    if (!hasCMakeProject()) {
+        runActiveFile();
+        return;
+    }
+    const QDir project(projectPath_);
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto *editor = static_cast<Editor *>(tabs_->widget(i));
+        if (editor->path().isEmpty() || !editor->document()->isModified()) continue;
+        const auto relative = project.relativeFilePath(editor->path());
+        if (QDir::isRelativePath(relative) && relative != u".." && !relative.startsWith(u"../") && !save(editor)) return;
+    }
+    runDirectory_ = projectPath_;
+    runBuildDirectory_ = CMakeProject::buildDirectory(projectPath_);
+    clearRunOutput();
+    runner_.startProject(projectPath_);
+}
+
 void MainWindow::runActiveFile() {
     auto *editor = activeEditor();
     if (!editor || runner_.state() != BuildRunner::State::Idle) return;
@@ -468,8 +539,8 @@ void MainWindow::runActiveFile() {
         return;
     }
     runDirectory_ = QFileInfo(editor->path()).absolutePath();
-    output_->clear();
-    input_->clear();
+    runBuildDirectory_.clear();
+    clearRunOutput();
     runner_.start(editor->path());
 }
 

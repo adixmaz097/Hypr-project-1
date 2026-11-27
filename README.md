@@ -1,24 +1,25 @@
 # Bond IDE
 
-Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Version 0.1 focuses on a simple workflow: **open or write a C++ file, press F5, and see the result**.
+Bond is a native desktop IDE written in C++17 with Qt 6 Widgets. Version 0.2 can build and run **multi-file CMake projects** as well as individual C++ files.
 
 ## What it does
 
 - Browse a folder in the Explorer and open files in tabs.
 - Edit UTF-8 text with line numbers, C++ syntax highlighting, auto-indent, and unsaved-change prompts.
+- Create a starter C++17 CMake project, or open an existing project folder and optionally select an executable target.
 - Build and run a single `.cpp`, `.cc`, `.cxx`, or `.c++` file with `g++` or `clang++`.
 - View compiler diagnostics and program output. Double-click a diagnostic to jump to its file and line.
 - Send stdin one line at a time, send EOF, or stop the current build/process with **Shift+F5**.
 
 ## Build and launch
 
-Requirements: Qt **6.2+** with Widgets, CMake **3.21+**, and a C++17 toolchain. Bond itself can be built with a compatible C++ compiler, but the **Run** feature expects `g++` or `clang++` on `PATH`. Set `BOND_CXX` to an executable name or full path (no flags) to override discovery.
+Requirements: Qt **6.2+** with Widgets, CMake **3.21+**, and a C++17 toolchain. Bond itself can be built with a compatible C++ compiler, but the **Run** feature expects `g++` or `clang++` on `PATH`. Set `BOND_CXX` to an executable name or full path (no flags) to override discovery. **CMake project mode** also needs `cmake` 3.21+ and `ninja` on `PATH`.
 
 ### Linux (Debian 12 / Ubuntu 24.04)
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake qt6-base-dev
+sudo apt install build-essential cmake ninja-build qt6-base-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ./build/Bond
@@ -42,19 +43,31 @@ Launch from that shell so Bond can find both MinGW's `g++` and the Qt DLLs.
 Install the Xcode Command Line Tools (`xcode-select --install`) if needed, then:
 
 ```sh
-brew install cmake qtbase
+brew install cmake ninja qtbase
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
 cmake --build build --parallel
 open build/Bond.app
 ```
 
-## First run
+## Try it
+
+### Run a single C++ file
 
 1. Launch Bond. An untitled tab opens with a small Hello World program.
 2. Press **F5** and save it as `main.cpp` when prompted.
 3. Look for `Hello from Bond!` in the **Output** panel.
 
-Bond runs your program in the source file's directory. It builds the executable in a temporary directory and removes it after the run. Programs execute with your normal user permissions; only run code you trust. The Output panel is not a terminal emulator: it supports line-based input, not full-screen terminal apps. Multi-file builds, autocomplete, and debugging are not part of this version.
+Single-file mode runs the executable in the source file's directory and removes the temporary build after the run. In a CMake workspace, **Ctrl+F5** (**Run → Run Current File**) still runs an individual file without linking the project.
+
+### Build and run a CMake project
+
+1. Click **New C++ Project…**, enter a name like `HelloBond`, and choose a parent folder (for example, `F:\Projects`). Bond creates a new subfolder with `CMakeLists.txt`, `main.cpp`, `greeting.cpp`, and `greeting.h`.
+2. Press **F5** (**Run Project**). Bond saves modified project files, configures a Debug build with Ninja, and runs the executable. If the project has several executable targets, pick one when prompted.
+3. The starter project prints `Hello from a Bond CMake project!` in the **Output** panel.
+
+To build an existing project, use **Open Folder** and pick the folder containing the top-level `CMakeLists.txt`. Bond stores reusable build files in `.bond-build/` and runs the executable from the project root. If you move the project or change toolchains, remove `.bond-build/` in the project before trying again. This version uses its own Debug configuration; CMake presets, custom build settings, autocomplete, and debugging are not yet supported.
+
+Only build and run projects you trust: CMake scripts and programs execute with your normal user permissions. The Output panel supports line-based input, not full-screen terminal apps.
 
 ## Tests
 
@@ -62,4 +75,4 @@ Bond runs your program in the source file's directory. It builds the executable 
 ctest --test-dir build --output-on-failure
 ```
 
-Tests cover the UI startup, a successful compile/run with stdin, compiler errors, a nonzero exit code, and stopping a running program. The runner test skips if neither supported compiler is available.
+Tests cover UI startup, single-file compilation and run control, and CMake project creation, configuration, target selection, and execution. Toolchain-dependent tests skip if the required tools are unavailable.

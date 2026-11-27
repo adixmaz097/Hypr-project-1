@@ -1,4 +1,5 @@
 #include "buildrunner.h"
+#include "cmakeproject.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -12,14 +13,28 @@ BuildRunner::BuildRunner(QObject *parent) : QObject(parent) {
         drain();
         if (state_ == State::Stopping) {
             finish(false, tr("Stopped."));
+        } else if (state_ == State::Configuring) {
+            if (status != QProcess::NormalExit || code != 0) {
+                finish(false, tr("CMake configuration failed."));
+                return;
+            }
+            QString error;
+            projectTargets_ = CMakeProject::executableTargets(projectBuildPath_, error);
+            if (projectTargets_.isEmpty()) {
+                finish(false, error);
+                return;
+            }
+            setState(State::ChoosingTarget);
+            if (projectTargets_.size() == 1)
+                selectProjectTarget(projectTargets_.firstKey());
+            else
+                emit projectTargetsAvailable(projectTargets_.keys());
         } else if (state_ == State::Building) {
             if (status != QProcess::NormalExit || code != 0) {
                 finish(false, tr("Build failed."));
                 return;
             }
-            emit output(tr("\nBuild succeeded. Running…\n"), Stream::Info);
-            launchingProgram_ = true;
-            startProcess(executable_, {});
+            launchProgram();
         } else if (state_ == State::Running) {
             if (status == QProcess::CrashExit)
                 finish(false, tr("Program crashed."));
@@ -97,6 +112,67 @@ void BuildRunner::start(const QString &sourcePath) {
                            source.absoluteFilePath(), QStringLiteral("-o"), executable_});
 }
 
+void BuildRunner::startProject(const QString &projectPath) {
+    if (state_ != State::Idle) return;
+    const QDir root(projectPath);
+    if (!QFileInfo(root.filePath(QStringLiteral("CMakeLists.txt"))).isFile()) {
+        finish(false, tr("Select a project folder containing CMakeLists.txt."));
+        return;
+    }
+    cmake_ = QStandardPaths::findExecutable(QStringLiteral("cmake"));
+    const auto ninja = QStandardPaths::findExecutable(QStringLiteral("ninja"));
+    if (cmake_.isEmpty() || ninja.isEmpty()) {
+        finish(false, tr("CMake project mode needs both cmake and ninja on PATH."));
+        return;
+    }
+    const auto compiler = findCompiler();
+    if (compiler.isEmpty()) {
+        finish(false, tr("No C++ compiler found. Add g++ or clang++ to PATH, or set BOND_CXX."));
+        return;
+    }
+    projectPath_ = root.absolutePath();
+    projectBuildPath_ = CMakeProject::buildDirectory(projectPath_);
+    QString error;
+    if (!CMakeProject::prepareQuery(projectBuildPath_, error)) {
+        finish(false, error);
+        return;
+    }
+    process_.setWorkingDirectory(projectPath_);
+    emit output(tr("Configuring %1 with CMake + Ninja…\n\n").arg(root.dirName()), Stream::Info);
+    setState(State::Configuring);
+    startProcess(cmake_, {QStringLiteral("-S"), projectPath_, QStringLiteral("-B"), projectBuildPath_,
+                          QStringLiteral("-G"), QStringLiteral("Ninja"), QStringLiteral("-DCMAKE_BUILD_TYPE=Debug"),
+                          QStringLiteral("-DCMAKE_CXX_COMPILER:FILEPATH=") + compiler,
+                          QStringLiteral("-DCMAKE_MAKE_PROGRAM:FILEPATH=") + ninja});
+}
+
+void BuildRunner::selectProjectTarget(const QString &target) {
+    if (state_ != State::ChoosingTarget) return;
+    if (target.isEmpty()) {
+        finish(false, tr("Project run canceled."));
+        return;
+    }
+    executable_ = projectTargets_.value(target);
+    if (executable_.isEmpty()) {
+        finish(false, tr("CMake target not found: %1").arg(target));
+        return;
+    }
+    emit output(tr("\nBuilding CMake target %1…\n\n").arg(target), Stream::Info);
+    setState(State::Building);
+    startProcess(cmake_, {QStringLiteral("--build"), projectBuildPath_, QStringLiteral("--target"), target});
+}
+
+void BuildRunner::launchProgram() {
+    if (!QFileInfo(executable_).isFile()) {
+        finish(false, tr("Build finished but the executable was not found: %1")
+                          .arg(QDir::toNativeSeparators(executable_)));
+        return;
+    }
+    emit output(tr("\nBuild succeeded. Running…\n"), Stream::Info);
+    launchingProgram_ = true;
+    startProcess(executable_, {});
+}
+
 void BuildRunner::startProcess(const QString &program, const QStringList &arguments) {
     stdout_.resetState();
     stderr_.resetState();
@@ -111,7 +187,9 @@ void BuildRunner::drain() {
 }
 
 void BuildRunner::stop() {
-    if (state_ == State::Building || state_ == State::Running) {
+    if (state_ == State::ChoosingTarget) {
+        finish(false, tr("Project run canceled."));
+    } else if (state_ == State::Configuring || state_ == State::Building || state_ == State::Running) {
         setState(State::Stopping);
         process_.kill();
     }
@@ -135,6 +213,11 @@ void BuildRunner::setState(State state) {
 
 void BuildRunner::finish(bool success, const QString &summary) {
     buildDir_.reset();
+    cmake_.clear();
+    projectPath_.clear();
+    projectBuildPath_.clear();
+    projectTargets_.clear();
+    executable_.clear();
     launchingProgram_ = false;
     setState(State::Idle);
     emit completed(success, summary);

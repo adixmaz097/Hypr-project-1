@@ -66,7 +66,7 @@ QToolTip { background: #26374b; color: #d8e4f4; border: 1px solid #40546b; }
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Bond"));
-    app.setApplicationVersion(QStringLiteral("0.1.0"));
+    app.setApplicationVersion(QStringLiteral("0.2.0"));
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     app.setStyleSheet(QString::fromUtf8(theme));
     MainWindow window;

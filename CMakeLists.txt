@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Bond VERSION 0.1.0 LANGUAGES CXX)
+project(Bond VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,10 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
 
-add_library(bond_runner STATIC src/buildrunner.cpp src/buildrunner.h)
+add_library(bond_runner STATIC
+    src/buildrunner.cpp src/buildrunner.h
+    src/cmakeproject.cpp src/cmakeproject.h
+)
 target_link_libraries(bond_runner PUBLIC Qt6::Core)
 target_include_directories(bond_runner PUBLIC src)
 
@@ -31,6 +34,10 @@ if(BUILD_TESTING)
     target_link_libraries(bond_runner_test PRIVATE bond_runner)
     add_test(NAME bond.runner COMMAND bond_runner_test)
     set_tests_properties(bond.runner PROPERTIES TIMEOUT 45 SKIP_RETURN_CODE 77)
+    add_executable(bond_cmakeproject_test tests/cmakeproject_test.cpp)
+    target_link_libraries(bond_cmakeproject_test PRIVATE bond_runner)
+    add_test(NAME bond.cmake_project COMMAND bond_cmakeproject_test)
+    set_tests_properties(bond.cmake_project PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
     add_test(NAME bond.ui_smoke COMMAND Bond --smoke-test)
     set_tests_properties(bond.ui_smoke PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

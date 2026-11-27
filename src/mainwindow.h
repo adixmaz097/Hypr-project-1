@@ -26,13 +26,18 @@ private:
     Editor *activeEditor() const;
     Editor *addEditor(const QString &path, const QString &text = {});
     Editor *openPath(const QString &path);
+    void newProject();
     void openFolder();
+    void setProjectFolder(const QString &path);
+    bool hasCMakeProject() const;
     void openFile();
     bool save(Editor *editor, bool choosePath = false);
     bool confirmClose(Editor *editor);
     void refreshTab(Editor *editor);
     void refreshUi();
+    void runWorkspace();
     void runActiveFile();
+    void clearRunOutput();
 
     QTabWidget *tabs_;
     QFileSystemModel *fileModel_;
@@ -48,10 +53,12 @@ private:
     QAction *saveAction_;
     QAction *saveAsAction_;
     QAction *runAction_;
+    QAction *runFileAction_;
     QAction *stopAction_;
     QAction *closeAction_;
     BuildRunner runner_;
     QString projectPath_;
     QString runDirectory_;
+    QString runBuildDirectory_;
     bool inputClosed_ = true;
 };
